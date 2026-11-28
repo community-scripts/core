@@ -705,6 +705,10 @@ load_vars_file() {
 # another bridge. A set holds only what differs; everything else still comes
 # from default.vars, and an empty value (var_vlan=) switches a setting of
 # default.vars off. "default" is default.vars itself.
+#
+# Two sets are read, the first two file names in order, so there are three
+# User Defaults at most and each has a mode: mydefaults, mydefaults2,
+# mydefaults3. var_defaults_name in a set is its title in the menus.
 # ------------------------------------------------------------------------------
 _defaults_sets_dirs() {
   local base
@@ -734,7 +738,31 @@ list_defaults_sets() {
       n="${n%.vars}"
       _defaults_set_name_ok "$n" && echo "$n"
     done
-  done < <(_defaults_sets_dirs) | LC_ALL=C sort -u
+  done < <(_defaults_sets_dirs) | LC_ALL=C sort -u | head -n 2
+}
+
+# The set behind mode=mydefaults2 (first) or mode=mydefaults3 (second).
+_defaults_set_by_number() {
+  local name
+  name="$(list_defaults_sets | sed -n "$(($1 - 1))p")"
+  [[ -n "$name" ]] && echo "$name"
+}
+
+# var_defaults_name from the file, at most 50 printable characters; else the name.
+_defaults_set_title() {
+  local title
+  title="$(_vars_file_value "$(_defaults_set_file "$1")" var_defaults_name | tr -d '[:cntrl:]')"
+  title="${title:0:50}"
+  printf '%s' "${title:-$1}"
+}
+
+# A file name for a title: "VLAN 20" is vlan-20.
+_defaults_set_slug() {
+  local slug
+  slug="$(printf '%s' "${1,,}" | LC_ALL=C sed -E 's/[^a-z0-9_]+/-/g; s/^[-_]+//; s/-+$//')"
+  slug="${slug:0:32}"
+  slug="${slug%-}"
+  _defaults_set_name_ok "$slug" && echo "$slug"
 }
 
 # What a set is usually made for, for the menu: "vmbr1, VLAN 20, dhcp".
@@ -747,7 +775,7 @@ _defaults_set_summary() {
   v=$(_vars_file_value "$f" var_net)
   [[ -n "$v" ]] && out+=", ${v}"
   if [[ -z "$out" ]]; then
-    n=$(grep -cE '^[[:space:]]*var_[a-z0-9_]+=' "$f" 2>/dev/null || true)
+    n=$(grep -E '^[[:space:]]*var_[a-z0-9_]+=' "$f" 2>/dev/null | grep -vc '^[[:space:]]*var_defaults_name=' || true)
     out=", ${n} settings"
     [[ "$n" == "0" ]] && out=", empty"
   fi
@@ -776,6 +804,10 @@ default_var_settings() {
     if ! _set_file="$(_defaults_set_file "$_set")"; then
       msg_error "No User Defaults named '${_set}' here: $(_defaults_sets_dirs | head -n1)/${_set}.vars is missing"
       msg_custom "💡" "${YW}" "Available: default $(list_defaults_sets | paste -sd' ')"
+      return 1
+    fi
+    if ! list_defaults_sets | grep -qxF "$_set"; then
+      msg_error "'${_set}' is not read: only two sets count beside default.vars, here $(list_defaults_sets | paste -sd' ')"
       return 1
     fi
   fi
@@ -939,7 +971,7 @@ EOF
   base_settings "$VERBOSE"
   header_info
   if [[ -n "$_set_file" ]]; then
-    echo -e "${DEFAULT}${BOLD}${BL}Using User Defaults '${_set}' (${_set}.vars over default.vars) on node $PVEHOST_NAME${CL}"
+    echo -e "${DEFAULT}${BOLD}${BL}Using User Defaults '$(_defaults_set_title "$_set")' (${_set}.vars over default.vars) on node $PVEHOST_NAME${CL}"
   else
     echo -e "${DEFAULT}${BOLD}${BL}Using User Defaults (default.vars) on node $PVEHOST_NAME${CL}"
   fi

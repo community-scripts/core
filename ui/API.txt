@@ -23,9 +23,12 @@ _cs_runtime_cache_dir
 _cs_scripts_ref_line
 _cs_shield_hangup
 _cs_stdin_source
+_defaults_set_by_number
 _defaults_set_file
 _defaults_set_name_ok
+_defaults_set_slug
 _defaults_set_summary
+_defaults_set_title
 _defaults_sets_dirs
 _dev_step_end
 _dev_step_key

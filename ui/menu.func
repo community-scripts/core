@@ -265,6 +265,18 @@ install_script() {
   run_preflight
 
   # --- Support CLI argument as direct preset (default, advanced, …) ---
+  # mode=mydefaults2 and mode=mydefaults3 are the two named sets by position,
+  # for a command line that should not depend on what a set is called.
+  local _mode="${mode:-${1:-}}"
+  case "${_mode,,}" in
+  mydefaults2 | mydefaults3 | userdefaults2 | userdefaults3)
+    if ! var_defaults="$(_defaults_set_by_number "${_mode: -1}")"; then
+      msg_error "mode=${_mode} has no set to read: this host has default.vars and $(list_defaults_sets | wc -l) named set(s)"
+      exit 1
+    fi
+    mode="mydefaults"
+    ;;
+  esac
   # var_defaults names a set of User Defaults, so on its own it picks that mode.
   if [[ -n "${var_defaults:-}" ]]; then
     case "${mode:-${1:-}}" in
@@ -279,7 +291,7 @@ install_script() {
   # Build menu dynamically based on available options
   local appdefaults_option=""
   local settings_option=""
-  local menu_items=() menu_tail=() _set _set_label
+  local menu_items=() menu_tail=() _set _set_label _set_n _menu_w
 
   if [ -f "$(get_app_defaults_path)" ]; then
     appdefaults_option="4"
@@ -299,10 +311,15 @@ install_script() {
     if [ -z "$CHOICE" ]; then
       # Built on every pass: Settings can add or remove a set of User Defaults.
       menu_items=("1" "Default Install" "2" "Advanced Install" "3" "User Defaults")
+      _set_n=1 _menu_w=60
       while IFS= read -r _set; do
         [[ -n "$_set" ]] || continue
-        _set_label="User Defaults: ${_set} ($(_defaults_set_summary "$(_defaults_set_file "$_set")"))"
-        menu_items+=("set:${_set}" "${_set_label:0:52}")
+        _set_n=$((_set_n + 1))
+        _set_label="User Defaults ${_set_n}: $(_defaults_set_title "$_set") ($(_defaults_set_summary "$(_defaults_set_file "$_set")"))"
+        _set_label="${_set_label:0:70}"
+        # A title of 50 characters does not fit the usual 60 columns.
+        ((${#_set_label} + 8 > _menu_w)) && _menu_w=$((${#_set_label} + 8))
+        menu_items+=("set:${_set}" "$_set_label")
       done < <(list_defaults_sets)
       menu_items+=("${menu_tail[@]}")
       TMP_CHOICE=$(whiptail \
@@ -311,7 +328,7 @@ install_script() {
         --ok-button "Select" --cancel-button "Exit Script" \
         --notags \
         --menu "\nChoose an option:\n Use TAB or Arrow keys to navigate, ENTER to select.\n" \
-        20 60 9 \
+        20 "$_menu_w" 9 \
         "${menu_items[@]}" \
         --default-item "1" \
         3>&1 1>&2 2>&3) || exit_script
@@ -414,40 +431,47 @@ edit_default_storage() {
 
 # default.vars and the named sets beside it: edit one, add one, remove one.
 defaults_sets_menu() {
-  local base dir items choice name file _set
+  local base dir items choice name title file _set count
   base="$(declare -f community_scripts_dir >/dev/null 2>&1 && community_scripts_dir || echo /usr/local/community-scripts)"
   dir="${base}/mydefaults"
   while true; do
-    items=("default" "default.vars, read by every run with User Defaults")
+    items=("default" "default.vars, read by every run (mode=mydefaults)")
+    count=0
     while IFS= read -r _set; do
-      [[ -n "$_set" ]] && items+=("$_set" "$(_defaults_set_summary "$(_defaults_set_file "$_set")")")
+      [[ -n "$_set" ]] || continue
+      count=$((count + 1))
+      title="$(_defaults_set_title "$_set") (mode=mydefaults$((count + 1)))"
+      items+=("$_set" "${title:0:52}")
     done < <(list_defaults_sets)
-    items+=("[new]" "New set, for another VLAN or bridge")
-    ((${#items[@]} > 4)) && items+=("[delete]" "Delete a set")
+    ((count < 2)) && items+=("[new]" "New set, for another VLAN or bridge")
+    ((count > 0)) && items+=("[delete]" "Delete a set")
     items+=("[back]" "Back")
 
     choice=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "USER DEFAULTS" \
       --ok-button "Select" --cancel-button "Back" \
-      --menu "\nA set holds only what differs from default.vars.\nStart a script with one: var_defaults=<name>\n" 20 72 9 \
+      --menu "\nA set holds only what differs from default.vars; two at most.\nStart a script with one: var_defaults=<name> or the mode shown.\n" 20 76 9 \
       "${items[@]}" 3>&1 1>&2 2>&3) || return 0
 
     case "$choice" in
     "[back]") return 0 ;;
     default) nano "${base}/default.vars" ;;
     "[new]")
-      name=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "NEW USER DEFAULTS" \
-        --inputbox "\nName (letters, digits, - and _), e.g. vlan20:" 10 60 3>&1 1>&2 2>&3) || continue
-      if ! _defaults_set_name_ok "$name"; then
-        whiptail --backtitle "Proxmox VE Helper Scripts" --msgbox "'${name}' cannot be used as a name.\n\nLetters, digits, - and _, up to 32 characters; 'default' is default.vars." 10 60
+      title=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "NEW USER DEFAULTS" \
+        --inputbox "\nTitle, up to 50 characters, e.g. VLAN 20:" 10 60 3>&1 1>&2 2>&3) || continue
+      title="$(printf '%s' "$title" | tr -d '[:cntrl:]"')"
+      title="${title:0:50}"
+      if ! name="$(_defaults_set_slug "$title")"; then
+        whiptail --backtitle "Proxmox VE Helper Scripts" --msgbox "'${title}' gives no file name.\n\nIt needs a letter or digit, and 'default' is default.vars." 10 60
         continue
       fi
       file="${dir}/${name}.vars"
       if [[ ! -f "$file" ]]; then
         mkdir -p "$dir"
         printf '%s\n' \
-          "# User Defaults \"${name}\": what is set here wins over default.vars." \
+          "# User Defaults \"${title}\": what is set here wins over default.vars." \
           "# Use it from the menu, or start a script with var_defaults=${name}" \
           "# An empty value (var_vlan=) switches a setting of default.vars off." \
+          "var_defaults_name=\"${title}\"" \
           "" "#var_brg=" "#var_vlan=" "#var_net=dhcp" "#var_gateway=" >"$file"
         chmod 0644 "$file"
       fi
