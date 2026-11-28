@@ -777,6 +777,7 @@ _defaults_set_summary() {
   if [[ -z "$out" ]]; then
     n=$(grep -E '^[[:space:]]*var_[a-z0-9_]+=' "$f" 2>/dev/null | grep -vc '^[[:space:]]*var_defaults_name=' || true)
     out=", ${n} settings"
+    [[ "$n" == "1" ]] && out=", 1 setting"
     [[ "$n" == "0" ]] && out=", empty"
   fi
   printf '%s' "${out#, }"
