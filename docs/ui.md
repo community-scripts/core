@@ -48,6 +48,13 @@ menu, and `var_defaults=<name>` picks one without the menu (it implies
 stops the run instead of falling back, because the container would land on the
 wrong network. Settings > Edit User Defaults creates, edits and deletes sets.
 
+Two sets are read, the first two file names in order, so a host has three User
+Defaults at most. That gives each a mode that does not depend on its name:
+`mode=mydefaults` is `default.vars`, `mode=mydefaults2` the first set,
+`mode=mydefaults3` the second. A set's title in the menus is
+`var_defaults_name="VLAN 20"` in its file, up to 50 characters; without it the
+file name is shown. The title is never a container setting.
+
 ## [`advanced.func`](../ui/advanced.func)
 
 `advanced_settings` — one function, the full interactive configuration path.
