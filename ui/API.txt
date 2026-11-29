@@ -126,6 +126,7 @@ dev_mode_timing_summary
 devscripts_telemetry
 diagnostics_check
 diagnostics_menu
+disable_empty_root_password
 echo_default
 edit_default_storage
 ensure_global_default_vars_file

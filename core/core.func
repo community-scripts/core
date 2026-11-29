@@ -1721,6 +1721,22 @@ reclaim_tty() {
 }
 
 # ------------------------------------------------------------------------------
+# disable_empty_root_password()
+#
+# - An empty password field is not "no login": PAM accepts any password for it,
+#   so Cockpit, Proxmox Backup Server and su from every user let root in.
+# - Writes "*" rather than a lock, which sshd without PAM (Alpine) also applies
+#   to keys. The console still logs in through agetty --autologin.
+# - Returns 0 if the field was empty and is closed now, 1 otherwise
+# ------------------------------------------------------------------------------
+disable_empty_root_password() {
+  local shadow="${1:-/etc/shadow}"
+  grep -q '^root::' "$shadow" 2>/dev/null || return 1
+  sed -i 's/^root::/root:*:/' "$shadow" 2>/dev/null || return 1
+  ! grep -q '^root::' "$shadow"
+}
+
+# ------------------------------------------------------------------------------
 # is_alpine()
 #
 # - Detects if running on Alpine Linux
