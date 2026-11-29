@@ -5,7 +5,7 @@
 set -uo pipefail
 
 CORE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-eval "$(awk '/^(error_handler|_eh_source_line|_eh_resolve_log)[(][)] [{]/,/^}/' "$CORE_DIR/core/error_handler.func")"
+eval "$(awk '/^(error_handler|_eh_source_line|_eh_resolve_log|_eh_refine_code|_eh_command_word)[(][)] [{]/,/^}/' "$CORE_DIR/core/error_handler.func")"
 
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$TEST_DIR"' EXIT
@@ -37,7 +37,8 @@ handled_failure() {
 # A later failure on another line is its own.
 handled_failure 5
 out="$(error_handler 1 'systemctl enable -q --now open-webui')"
-expect "the later failure keeps its code and command" 1 "$(grep -c 'REPORT 1|systemctl enable -q --now open-webui|' <<<"$out")"
+# 150, not 1: a failed systemctl start is given its own code.
+expect "the later failure keeps its code and command" 1 "$(grep -c 'REPORT 150|systemctl enable -q --now open-webui|' <<<"$out")"
 expect "the handled failure's capture is dropped" 0 "$(ls "$ERRINFO" 2>/dev/null | wc -l)"
 
 # On its own line the record is what the trap reports.
