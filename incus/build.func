@@ -300,6 +300,10 @@ eval "$(declare -f check_container_resources | sed '1s/check_container_resources
 
 eval "$(declare -f base_settings | sed '1s/base_settings/_pve_base_settings/')"
 base_settings() {
+  # Before variables() there is no app to settle, and an unset name already
+  # ends the run here, unlike on Proxmox VE. ct/authelia.sh called this first
+  # and stopped at its banner with "NEXTID: unbound variable".
+  [[ -n "${NSAPP:-}" ]] || return 0
   [[ -z "${var_brg:-}" ]] && var_brg="$(incus_pick_default_network)"
   _pve_base_settings "$@"
 }

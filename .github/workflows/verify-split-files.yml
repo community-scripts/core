@@ -70,6 +70,7 @@ on:
       - "tests/incus-restricted-project.sh"
       - "tests/incus-target.sh"
       - "tests/incus-network-candidates.sh"
+      - "tests/incus-early-base-settings.sh"
       - "tests/incus-vm-image-check.sh"
       - "tests/incus-base-packages.sh"
       - "tests/incus-network-wait.sh"
@@ -167,6 +168,7 @@ on:
       - "tests/incus-restricted-project.sh"
       - "tests/incus-target.sh"
       - "tests/incus-network-candidates.sh"
+      - "tests/incus-early-base-settings.sh"
       - "tests/incus-vm-image-check.sh"
       - "tests/incus-base-packages.sh"
       - "tests/incus-network-wait.sh"
@@ -358,6 +360,9 @@ jobs:
 
       - name: The network picker offers the LAN network, also on IncusOS
         run: bash tests/incus-network-candidates.sh
+
+      - name: Incus base_settings before variables tests
+        run: bash tests/incus-early-base-settings.sh
 
       - name: An imported VM image is checked on the target remote
         run: bash tests/incus-vm-image-check.sh
