@@ -1694,8 +1694,8 @@ EOF
   if [[ "${PASSWORD:-}" == "" ]]; then
     msg_info "Customizing Container"
 
-    # Remove root password for auto-login
-    passwd -d root &>/dev/null || true
+    # Autologin needs no password, and must not get an empty one either.
+    disable_empty_root_password || true
 
     case "$INIT_SYSTEM" in
     systemd)

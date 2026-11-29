@@ -1142,6 +1142,10 @@ _cs_run_update() {
   ensure_recorded_toolchains
   get_lxc_ip
   migrate_update_entrypoint
+  # Installs before this one emptied root's password.
+  if disable_empty_root_password; then
+    msg_warn "root had an empty password, which every login accepted. It is closed now; run 'passwd root' if you sign in as root."
+  fi
   runtime_script_status_guard update || exit 0
   check_container_os_guard || exit 0
   check_breaking_change_guard || exit 0

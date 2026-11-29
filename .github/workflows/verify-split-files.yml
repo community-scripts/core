@@ -103,6 +103,7 @@ on:
       - "tests/forge-appversion-scope.sh"
       - "tests/forge-singlefile-compressed.sh"
       - "tests/motd-os-version.sh"
+      - "tests/root-empty-password.sh"
       - "tests/gpg-key-reason.sh"
       - "tests/forge-branch-clean-install.sh"
       - "tests/alpine-clean-install.sh"
@@ -201,6 +202,7 @@ on:
       - "tests/forge-appversion-scope.sh"
       - "tests/forge-singlefile-compressed.sh"
       - "tests/motd-os-version.sh"
+      - "tests/root-empty-password.sh"
       - "tests/gpg-key-reason.sh"
       - "tests/forge-branch-clean-install.sh"
       - "tests/alpine-clean-install.sh"
@@ -410,6 +412,9 @@ jobs:
         run: bash tests/vm-dialog-esc.sh
       - name: MOTD OS version tests
         run: bash tests/motd-os-version.sh
+
+      - name: Root password is never emptied tests
+        run: bash tests/root-empty-password.sh
       - name: GitHub release without the API tests
         run: bash tests/github-release-noapi.sh
       - name: Update check reads github.com when the API is rate limited
