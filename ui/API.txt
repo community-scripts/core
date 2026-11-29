@@ -40,6 +40,7 @@ _eh_ok
 _eh_print_failed_output
 _eh_print_log_tail
 _eh_quiet_spinner
+_eh_refine_code
 _eh_report
 _eh_resolve_log
 _eh_signal_exit
