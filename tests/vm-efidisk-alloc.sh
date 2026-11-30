@@ -19,7 +19,7 @@ expect() {
 
 qm() {
   case "$1" in
-  set) QM_SET="$*" ;;
+  set) QM_SET="$*"; return "${QM_SET_RC:-0}" ;;
   config) printf 'boot: order=scsi0\nefidisk0: %s,efitype=4m,size=4M\nname: t\n' "$VOLID" ;;
   esac
 }
@@ -48,6 +48,11 @@ STORAGE=zfs FORMAT="" VOLID="zfs:vm-112-disk-1"
 vm_alloc_efi_disk "vm-112-disk-0"
 expect "a name other than the one computed is followed" "zfs:vm-112-disk-1" "$DISK0_REF"
 expect "pvesm alloc is never used" 0 "$PVESM_CALLED"
+
+DISK0_REF="before"
+if QM_SET_RC=255 vm_alloc_efi_disk "vm-112-disk-0"; then rc=0; else rc=$?; fi
+expect "a failed qm set is passed on, even where errexit is off" 255 "$rc"
+expect "and DISK0_REF is left alone" "before" "$DISK0_REF"
 
 echo "passed=${passed} failed=${failed}"
 ((failed == 0))

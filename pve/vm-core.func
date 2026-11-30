@@ -1202,7 +1202,7 @@ vm_alloc_efi_disk() {
   *.qcow2) fmt=",format=qcow2" ;;
   *.raw) fmt=",format=raw" ;;
   esac
-  qm set "$VMID" -efidisk0 "${STORAGE}:1${fmt}${FORMAT:-}" >/dev/null
+  qm set "$VMID" -efidisk0 "${STORAGE}:1${fmt}${FORMAT:-}" >/dev/null || return
   DISK0_REF="$(qm config "$VMID" | sed -n 's/^efidisk0: \([^,]*\).*/\1/p')"
 }
 
