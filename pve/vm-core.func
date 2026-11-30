@@ -1190,10 +1190,20 @@ vm_require_arch() {
   exit 106
 }
 
-# OVMF keeps its vars in 4M, AAVMF needs 64M. qm set -efidisk0 writes the
-# firmware vars into the volume allocated here, so the size has to match.
+# Proxmox copies the firmware's variable store only into a volume it allocates
+# itself; one made beforehand with pvesm alloc stays zero-filled when attached.
+# efitype=4m runs OVMF's Secure Boot build, which faults on an empty store before
+# the display comes up (#19205); the 2M build formats it, so q35 on dir or LVM
+# never showed it. DISK0_REF follows the volume Proxmox made, for the script's
+# own qm set later.
 vm_alloc_efi_disk() {
-  pvesm alloc "$STORAGE" "$VMID" "${1:-$DISK0}" "$(vm_arch_resolve 4M 64M)" 1>&/dev/null
+  local disk="${1:-$DISK0}" fmt=""
+  case "$disk" in
+  *.qcow2) fmt=",format=qcow2" ;;
+  *.raw) fmt=",format=raw" ;;
+  esac
+  qm set "$VMID" -efidisk0 "${STORAGE}:1${fmt}${FORMAT:-}" >/dev/null || return
+  DISK0_REF="$(qm config "$VMID" | sed -n 's/^efidisk0: \([^,]*\).*/\1/p')"
 }
 
 vm_apply_machine_type() {
