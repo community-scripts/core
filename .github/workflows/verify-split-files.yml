@@ -231,6 +231,9 @@ jobs:
       - name: ISO storage regression tests
         run: bash tests/vm-iso-storage.sh
 
+      - name: EFI disk allocation regression tests
+        run: bash tests/vm-efidisk-alloc.sh
+
       - name: VM console regression tests
         run: bash tests/vm-consoles.sh
 
