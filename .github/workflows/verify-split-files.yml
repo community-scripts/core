@@ -108,6 +108,7 @@ on:
       - "tests/forge-branch-clean-install.sh"
       - "tests/alpine-clean-install.sh"
       - "tests/app-vars-files.sh"
+      - "tests/disabled-script-stops.sh"
       - ".github/workflows/verify-split-files.yml"
   push:
     branches: [main]
@@ -207,6 +208,7 @@ on:
       - "tests/forge-branch-clean-install.sh"
       - "tests/alpine-clean-install.sh"
       - "tests/app-vars-files.sh"
+      - "tests/disabled-script-stops.sh"
       - ".github/workflows/verify-split-files.yml"
   workflow_dispatch:
 
@@ -542,3 +544,6 @@ jobs:
 
       - name: Update mode prompt tests
         run: bash tests/update-mode-prompt.sh
+
+      - name: Disabled script stop tests
+        run: bash tests/disabled-script-stops.sh
