@@ -230,6 +230,34 @@ function configure_cloudinit_ssh_keys() {
   return 0
 }
 
+# ------------------------------------------------------------------------------
+# cloudinit_key_only - Is this VM to be reached by SSH key alone?
+#
+# CLOUDINIT_KEY_ONLY=yes asks for it. Without a key it does not count: a VM
+# with neither key nor password has no way in.
+# ------------------------------------------------------------------------------
+function cloudinit_key_only() {
+  [[ "${CLOUDINIT_KEY_ONLY:-no}" == "yes" && -s "${CLOUDINIT_SSH_KEYS:-}" ]]
+}
+
+# ------------------------------------------------------------------------------
+# configure_cloudinit_key_only - Offer to leave the password out
+#
+# Asked only when a key was selected, and not when the caller already decided.
+# Sets: CLOUDINIT_KEY_ONLY (yes/no)
+# ------------------------------------------------------------------------------
+function configure_cloudinit_key_only() {
+  [[ -n "${CLOUDINIT_KEY_ONLY:-}" ]] && return 0
+  CLOUDINIT_KEY_ONLY="no"
+  [[ -s "${CLOUDINIT_SSH_KEYS:-}" ]] || return 0
+  if whiptail --backtitle "Proxmox VE Helper Scripts" --title "SSH KEY ONLY" --defaultno --yesno \
+    "Sign in with the SSH key only?\n\nYes: no password is set and SSH refuses password logins. The console has no login either; without the key the way back in is a password set under VM > Cloud-Init.\n\nNo: the password you entered, or a generated one, stays." 15 64; then
+    CLOUDINIT_KEY_ONLY="yes"
+    echo -e "${ROOTSSH:-  🔑  }${BOLD}${DGN}Password: ${BGN}none (SSH key only)${CL}"
+  fi
+  return 0
+}
+
 # ==============================================================================
 # SECTION 3: HELPER FUNCTIONS
 # ==============================================================================
@@ -345,22 +373,35 @@ function setup_cloud_init() {
   # Set user
   qm set "$vmid" --ciuser "$ciuser" >/dev/null
 
+  # Add SSH keys only if explicitly provided (not auto-imported from host).
+  # Before the password: key-only may leave it out only once the keys are in.
+  local keys_set="no"
+  if [ -n "${CLOUDINIT_SSH_KEYS:-}" ] && [ -f "$CLOUDINIT_SSH_KEYS" ]; then
+    if qm set "$vmid" --sshkeys "$CLOUDINIT_SSH_KEYS" >/dev/null 2>&1; then
+      keys_set="yes"
+      _ci_msg_info "SSH keys imported from: $CLOUDINIT_SSH_KEYS"
+    else
+      _ci_msg_warn "The SSH keys in $CLOUDINIT_SSH_KEYS could not be imported"
+    fi
+  fi
+
   # A password the caller supplied wins; otherwise generate one. This used to
   # overwrite CLOUDINIT_PASSWORD unconditionally, so the Incus path asked for a
   # password and the Proxmox path threw the answer away.
   local cipassword="${CLOUDINIT_PASSWORD:-}"
   local cipassword_source="generated"
-  if [[ -n "$cipassword" ]]; then
-    cipassword_source="chosen"
+  if cloudinit_key_only && [[ "$keys_set" == "yes" ]]; then
+    cipassword=""
+    cipassword_source="none"
   else
-    cipassword=$(openssl rand -base64 24 | tr -dc 'a-zA-Z0-9' | cut -c1-8)
-  fi
-  qm set "$vmid" --cipassword "$cipassword" >/dev/null
-
-  # Add SSH keys only if explicitly provided (not auto-imported from host)
-  if [ -n "${CLOUDINIT_SSH_KEYS:-}" ] && [ -f "$CLOUDINIT_SSH_KEYS" ]; then
-    qm set "$vmid" --sshkeys "$CLOUDINIT_SSH_KEYS" >/dev/null 2>&1 || true
-    _ci_msg_info "SSH keys imported from: $CLOUDINIT_SSH_KEYS"
+    [[ "${CLOUDINIT_KEY_ONLY:-no}" == "yes" ]] &&
+      _ci_msg_warn "SSH key only needs an imported key; a password is set so the VM stays reachable"
+    if [[ -n "$cipassword" ]]; then
+      cipassword_source="chosen"
+    else
+      cipassword=$(openssl rand -base64 24 | tr -dc 'a-zA-Z0-9' | cut -c1-8)
+    fi
+    qm set "$vmid" --cipassword "$cipassword" >/dev/null
   fi
 
   # Configure network
@@ -394,7 +435,7 @@ Hostname: ${hostname}
 Created:  $(date)
 
 Username: ${ciuser}
-Password: $([ "$cipassword_source" = "chosen" ] && echo "(the one you entered - not stored here)" || echo "${cipassword}")
+Password: $(case "$cipassword_source" in (chosen) echo "(the one you entered - not stored here)" ;; (none) echo "none - sign in with your SSH key" ;; (*) echo "${cipassword}" ;; esac)
 
 Network:  ${network_mode}$([ "$network_mode" = "static" ] && echo " (IP: ${static_ip}, GW: ${gateway})" || echo " (DHCP)")
 DNS:      ${nameservers}
@@ -584,20 +625,24 @@ function display_cloud_init_info() {
     if [ -n "${INFO:-}" ]; then
       echo -e "\n${INFO}${BOLD:-}${GN:-} Cloud-Init Configuration:${CL:-}"
       echo -e "${TAB:-  }${DGN:-}User: ${BGN:-}${CLOUDINIT_USER:-root}${CL:-}"
-      echo -e "${TAB:-  }${DGN:-}Password: ${BGN:-}${CLOUDINIT_PASSWORD}${CL:-}"
+      echo -e "${TAB:-  }${DGN:-}Password: ${BGN:-}${CLOUDINIT_PASSWORD:-none (SSH key only)}${CL:-}"
       echo -e "${TAB:-  }${DGN:-}Credentials: ${BL:-}${CLOUDINIT_CRED_FILE}${CL:-}"
       echo -e "${TAB:-  }${DGN:-}Console: ${BGN:-}xterm.js${CL:-}${DGN:-} - cloud images use the serial console, noVNC stays blank${CL:-}"
       echo -e "${TAB:-  }${DGN:-}Cloud-Init needs a minute on first boot before the login works${CL:-}"
-      echo -e "${TAB:-  }${RD:-}⚠️  Delete credentials file after noting password!${CL:-}"
+      if [ -n "${CLOUDINIT_PASSWORD:-}" ]; then
+        echo -e "${TAB:-  }${RD:-}⚠️  Delete credentials file after noting password!${CL:-}"
+      fi
     else
       echo ""
       echo "[INFO] Cloud-Init Configuration:"
       echo "  User: ${CLOUDINIT_USER:-root}"
-      echo "  Password: ${CLOUDINIT_PASSWORD}"
+      echo "  Password: ${CLOUDINIT_PASSWORD:-none (SSH key only)}"
       echo "  Credentials: ${CLOUDINIT_CRED_FILE}"
       echo "  Console: xterm.js - cloud images use the serial console, noVNC stays blank"
       echo "  Cloud-Init needs a minute on first boot before the login works"
-      echo "  ⚠️  Delete credentials file after noting password!"
+      if [ -n "${CLOUDINIT_PASSWORD:-}" ]; then
+        echo "  ⚠️  Delete credentials file after noting password!"
+      fi
     fi
   fi
 }
@@ -879,6 +924,8 @@ export -f setup_cloud_init 2>/dev/null || true
 export -f configure_cloud_init_interactive 2>/dev/null || true
 export -f configure_cloud_init_advanced 2>/dev/null || true
 export -f configure_cloudinit_ssh_keys 2>/dev/null || true
+export -f cloudinit_key_only 2>/dev/null || true
+export -f configure_cloudinit_key_only 2>/dev/null || true
 export -f display_cloud_init_info 2>/dev/null || true
 export -f cleanup_cloud_init_credentials 2>/dev/null || true
 export -f has_cloud_init 2>/dev/null || true

@@ -16,6 +16,16 @@ defaults the rest to DHCP, `CLOUDINIT_DNS_SERVERS` and no SSH keys.
 rest and are reached only through `vm_prompt_cloud_init_advanced`, on the
 Advanced path.
 
+A VM gets a password in every case but one: entered, or generated when the
+field is left empty. With an SSH key selected, `configure_cloudinit_key_only`
+offers to leave it out. `CLOUDINIT_KEY_ONLY=yes` then makes `setup_cloud_init`
+skip `--cipassword` and `vm_prepare_cloud_image` write `PasswordAuthentication
+no` and `PermitRootLogin prohibit-password`. The console has no login then
+either. It needs `CLOUDINIT_SSH_KEYS` to name a file with at least one key that
+Proxmox accepted; otherwise a password is set after all, with a warning, so the
+VM is never left without a way in. An unattended run sets the two variables
+itself.
+
 Loaded by [`pve/vm-core.func`](../pve/vm-core.func) only. The Incus VM path
 ([`incus/vm-core.func`](../incus/vm-core.func)) does not use it — Incus drives
 its own instance configuration through the `incus` CLI.

@@ -88,6 +88,7 @@ on:
       - "tests/vm-root-fs-soft.sh"
       - "tests/tool-exit-signals.sh"
       - "tests/vm-customize-reason.sh"
+      - "tests/vm-ssh-key-only.sh"
       - "tests/silent-verbose.sh"
       - "tests/github-release-noapi.sh"
       - "tests/check-release-ratelimit.sh"
@@ -187,6 +188,7 @@ on:
       - "tests/vm-root-fs-soft.sh"
       - "tests/tool-exit-signals.sh"
       - "tests/vm-customize-reason.sh"
+      - "tests/vm-ssh-key-only.sh"
       - "tests/silent-verbose.sh"
       - "tests/github-release-noapi.sh"
       - "tests/check-release-ratelimit.sh"
@@ -409,6 +411,9 @@ jobs:
         run: bash tests/tool-exit-signals.sh
       - name: VM image step reason tests
         run: bash tests/vm-customize-reason.sh
+
+      - name: VM SSH key only tests
+        run: bash tests/vm-ssh-key-only.sh
       - name: Verbose silent tests
         run: bash tests/silent-verbose.sh
       - name: VM dialog Esc tests
