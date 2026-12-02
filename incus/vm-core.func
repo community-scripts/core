@@ -1193,6 +1193,10 @@ vm_prompt_extra_config() {
   echo -e "${ADVANCED}${BOLD}${DGN}Extra config: ${BGN}${EXTRA_CONFIG:-none}${CL}"
 }
 
+# Proxmox tags have no counterpart on an Incus instance; a script written for
+# both hosts can still ask.
+vm_prompt_tags() { return 0; }
+
 # ── Protection ────────────────────────────────────────────────────────────────
 
 vm_prompt_delete_protection() {
