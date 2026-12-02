@@ -594,7 +594,7 @@ incus_is_unattended() {
   mode="${mode,,}"
 
   case "$mode" in
-  default | 1 | mydefaults | userdefaults | 3 | appdefaults | 4)
+  default | 1 | mydefaults | mydefaults2 | mydefaults3 | userdefaults | 3 | appdefaults | 4)
     return 0
     ;;
   advanced | 2)

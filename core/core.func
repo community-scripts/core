@@ -1833,7 +1833,7 @@ is_verbose_mode() {
 #
 # Modes that are unattended:
 #   - default (1)      : Use script defaults, no prompts
-#   - mydefaults (3)   : Use user's default.vars, no prompts
+#   - mydefaults (3)   : Use user's default.vars, no prompts; mydefaults2 and mydefaults3 the named sets
 #   - appdefaults (4)  : Use app-specific defaults, no prompts
 #
 # Modes that are interactive:
@@ -1851,7 +1851,7 @@ is_unattended() {
   default | 1)
     return 0
     ;;
-  mydefaults | userdefaults | 3)
+  mydefaults | mydefaults2 | mydefaults3 | userdefaults | 3)
     return 0
     ;;
   appdefaults | 4)
