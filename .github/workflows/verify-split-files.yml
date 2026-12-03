@@ -30,6 +30,7 @@ on:
       - "tests/uv-required-version.sh"
       - "tests/uv-download-mirror.sh"
       - "tests/docker-lxcfs.sh"
+      - "tests/docker-legacy-compose.sh"
       - "tests/install-script-fetch.sh"
       - "tests/java-memory.sh"
       - "tests/pve-no-ip-facts.sh"
@@ -132,6 +133,7 @@ on:
       - "tests/uv-required-version.sh"
       - "tests/uv-download-mirror.sh"
       - "tests/docker-lxcfs.sh"
+      - "tests/docker-legacy-compose.sh"
       - "tests/install-script-fetch.sh"
       - "tests/java-memory.sh"
       - "tests/pve-no-ip-facts.sh"
@@ -260,6 +262,9 @@ jobs:
 
       - name: Docker lxcfs visibility regression tests
         run: bash tests/docker-lxcfs.sh
+
+      - name: Docker legacy Compose cleanup tests
+        run: bash tests/docker-legacy-compose.sh
 
       - name: Install script fetch tests
         run: bash tests/install-script-fetch.sh

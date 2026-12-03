@@ -346,6 +346,27 @@ RUNC_LXCFS
   fi
 }
 
+# Compose binaries downloaded by older scripts shadow docker-compose-plugin and never update.
+_docker_remove_legacy_compose() {
+  local p packaged=""
+  for p in /usr/libexec/docker/cli-plugins/docker-compose /usr/lib/docker/cli-plugins/docker-compose; do
+    [[ -x "$p" ]] && packaged="$p" && break
+  done
+  [[ -n "$packaged" ]] || return 0
+
+  for p in "${DOCKER_CONFIG:-${HOME:-/root}/.docker}/cli-plugins/docker-compose" \
+    /root/.docker/cli-plugins/docker-compose \
+    /usr/local/lib/docker/cli-plugins/docker-compose \
+    /usr/local/libexec/docker/cli-plugins/docker-compose; do
+    [[ -f "$p" ]] || continue
+    dpkg -S "$p" &>/dev/null && continue
+    msg_info "Removing legacy Docker Compose $("$p" version --short 2>/dev/null || true) ($p)"
+    rm -f "$p"
+    msg_ok "Removed legacy Docker Compose, now using $(docker compose version --short 2>/dev/null || true)"
+  done
+  return 0
+}
+
 setup_docker() {
   local docker_installed=false
   local portainer_installed=false
@@ -402,6 +423,7 @@ setup_docker() {
 EOF
     fi
 
+    _docker_remove_legacy_compose
     _docker_setup_lxcfs_visibility
 
     # Enable and start Docker
@@ -438,15 +460,18 @@ EOF
       if [ "$DOCKER_CURRENT_VERSION" != "$DOCKER_LATEST_VERSION" ]; then
         msg_ok "Docker update available: $DOCKER_CURRENT_VERSION → $DOCKER_LATEST_VERSION"
         msg_info "Updating Docker $DOCKER_CURRENT_VERSION → $DOCKER_LATEST_VERSION"
-        $STD apt install -y --only-upgrade \
-          docker-ce \
-          docker-ce-cli \
-          containerd.io \
-          docker-buildx-plugin \
-          docker-compose-plugin || {
-          msg_error "Failed to update Docker packages"
-          return 100
-        }
+      fi
+      # Compose, Buildx or containerd can have updates while docker-ce has none
+      $STD apt install -y --only-upgrade \
+        docker-ce \
+        docker-ce-cli \
+        containerd.io \
+        docker-buildx-plugin \
+        docker-compose-plugin || {
+        msg_error "Failed to update Docker packages"
+        return 100
+      }
+      if [ "$DOCKER_CURRENT_VERSION" != "$DOCKER_LATEST_VERSION" ]; then
         msg_ok "Updated Docker to $DOCKER_LATEST_VERSION"
       else
         msg_ok "Docker is up-to-date ($DOCKER_CURRENT_VERSION)"
@@ -478,6 +503,16 @@ EOF
 EOF
     fi
 
+    # get.docker.com installs, or ones that declined Compose, may lack the plugin
+    if ! dpkg-query -W -f='${Status}' docker-compose-plugin 2>/dev/null | grep -q "ok installed"; then
+      msg_info "Installing Docker Compose plugin"
+      if $STD apt install -y docker-compose-plugin; then
+        msg_ok "Installed Docker Compose plugin"
+      else
+        msg_warn "Could not install docker-compose-plugin"
+      fi
+    fi
+    _docker_remove_legacy_compose
     _docker_setup_lxcfs_visibility
 
     # Enable and start Docker
