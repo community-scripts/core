@@ -503,8 +503,10 @@ EOF
 EOF
     fi
 
-    # get.docker.com installs, or ones that declined Compose, may lack the plugin
-    if ! dpkg-query -W -f='${Status}' docker-compose-plugin 2>/dev/null | grep -q "ok installed"; then
+    # Old docker-ce installs may lack the plugin. Not on docker.io: Debian's
+    # docker-compose and docker-buildx own the same files and dpkg refuses it.
+    if dpkg-query -W -f='${Status}' docker-ce 2>/dev/null | grep -q "ok installed" &&
+      ! dpkg-query -W -f='${Status}' docker-compose-plugin 2>/dev/null | grep -q "ok installed"; then
       msg_info "Installing Docker Compose plugin"
       if $STD apt install -y docker-compose-plugin; then
         msg_ok "Installed Docker Compose plugin"
