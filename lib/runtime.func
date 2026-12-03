@@ -460,15 +460,18 @@ EOF
       if [ "$DOCKER_CURRENT_VERSION" != "$DOCKER_LATEST_VERSION" ]; then
         msg_ok "Docker update available: $DOCKER_CURRENT_VERSION → $DOCKER_LATEST_VERSION"
         msg_info "Updating Docker $DOCKER_CURRENT_VERSION → $DOCKER_LATEST_VERSION"
-        $STD apt install -y --only-upgrade \
-          docker-ce \
-          docker-ce-cli \
-          containerd.io \
-          docker-buildx-plugin \
-          docker-compose-plugin || {
-          msg_error "Failed to update Docker packages"
-          return 100
-        }
+      fi
+      # Compose, Buildx or containerd can have updates while docker-ce has none
+      $STD apt install -y --only-upgrade \
+        docker-ce \
+        docker-ce-cli \
+        containerd.io \
+        docker-buildx-plugin \
+        docker-compose-plugin || {
+        msg_error "Failed to update Docker packages"
+        return 100
+      }
+      if [ "$DOCKER_CURRENT_VERSION" != "$DOCKER_LATEST_VERSION" ]; then
         msg_ok "Updated Docker to $DOCKER_LATEST_VERSION"
       else
         msg_ok "Docker is up-to-date ($DOCKER_CURRENT_VERSION)"
