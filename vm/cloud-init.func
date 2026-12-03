@@ -610,6 +610,20 @@ function configure_cloud_init_advanced() {
     export CLOUDINIT_DNS="$CLOUDINIT_DNS_SERVERS"
   fi
 
+  # Search domain. Empty or cancelled keeps CLOUDINIT_SEARCH_DOMAIN.
+  local sd label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+  while true; do
+    sd=$(whiptail --backtitle "Proxmox VE Helper Scripts" --inputbox \
+      "DNS Search Domain\nExample: home.lan" 9 58 "$CLOUDINIT_SEARCH_DOMAIN" --title "DNS SEARCH DOMAIN" 3>&1 1>&2 2>&3) || break
+    [[ -z "$sd" ]] && break
+    if [[ "$sd" =~ ^(${label}\.)*${label}$ ]]; then
+      export CLOUDINIT_SEARCH_DOMAIN="$sd"
+      break
+    fi
+    whiptail --backtitle "Proxmox VE Helper Scripts" --title "INVALID DOMAIN" \
+      --msgbox "Not a valid DNS domain: $sd\n\nExample: home.lan or example.com" 10 58
+  done
+
   return 0
 }
 

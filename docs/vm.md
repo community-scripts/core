@@ -26,6 +26,18 @@ Proxmox accepted; otherwise a password is set after all, with a warning, so the
 VM is never left without a way in. An unattended run sets the two variables
 itself.
 
+`configure_cloud_init_advanced` also asks for the DNS search domain; empty or
+cancelled keeps `CLOUDINIT_SEARCH_DOMAIN` (`local`).
+
+Two questions that are not Cloud-Init's ride along with `vm_prompt_start_vm`
+in [`pve/vm-core.func`](../pve/vm-core.func), because every VM script ends its
+Advanced path there: `vm_prompt_tags` (extra tags in `VM_TAGS`, added by
+`set_description` to the ones the script created the VM with) and
+`vm_prompt_delete_protection` (`DELETE_PROTECTION`, the name the Incus engine
+already uses; `VM_PROTECTION` for an unattended run). Protection is switched
+on by `cleanup`, on exit code 0 only, so a failed run can still remove its VM.
+A script that calls either question itself is not asked a second time.
+
 Loaded by [`pve/vm-core.func`](../pve/vm-core.func) only. The Incus VM path
 ([`incus/vm-core.func`](../incus/vm-core.func)) does not use it — Incus drives
 its own instance configuration through the `incus` CLI.
