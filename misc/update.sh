@@ -74,29 +74,42 @@ script_exists() {
 # ct/ scripts get renamed; a container keeps whatever slug it was built with. 
 # Try the successors, but only accept one that actually exists.
 # A successful update regenerates /usr/bin/update, so this self-heals.
+# Returns 1 only when every check got an HTTP error (the script is not there);
+# an unreachable server returns curl's code instead.
 resolve_script_name() {
-  local n="$1" c
-  script_exists "$n" && { printf '%s' "$n"; return 0; }
+  local n="$1" c rc net=0
+  local -a candidates=("$n")
   for c in "${n#alpine-}" "$(printf '%s' "$n" | sed -E 's/-v[0-9]+$//')"; do
-    [[ -n "$c" && "$c" != "$n" ]] || continue
-    script_exists "$c" && { printf '%s' "$c"; return 0; }
+    [[ -n "$c" && "$c" != "$n" ]] && candidates+=("$c")
   done
-  case "$n" in
-  pbs) script_exists proxmox-backup-server && { printf '%s' proxmox-backup-server; return 0; } ;;
-  esac
-  return 1
+  [[ "$n" == pbs ]] && candidates+=(proxmox-backup-server)
+  for c in "${candidates[@]}"; do
+    script_exists "$c" && { printf '%s' "$c"; return 0; }
+    rc=$?
+    ((rc == 22)) || net=$rc
+  done
+  return $((net ? net : 1))
 }
 
 # Pull and run the app update script. An unresolvable name used to curl a 404 into
 # bash -c "", which did nothing and still exited 0.
 run_app_update() {
-  local resolved
-  resolved="$(resolve_script_name "$NAME")" || {
+  local resolved script rc=0
+  resolved="$(resolve_script_name "$NAME")" || rc=$?
+  if ((rc == 1)); then
     msg_err "No update script found for '${NAME}' (${BASE}/ct/${NAME}.sh)"
     return 1
-  }
+  elif ((rc != 0)); then
+    msg_err "Could not reach ${BASE} to look up the update script (curl exit ${rc})"
+    return "$rc"
+  fi
   [[ "$resolved" != "$NAME" ]] && msg_info "Script was renamed: ${NAME} -> ${resolved}"
-  bash -c "$(curl -fsSL "${BASE}/ct/${resolved}.sh")"
+  script="$(curl -fsSL --retry 2 "${BASE}/ct/${resolved}.sh")" || {
+    rc=$?
+    msg_err "Could not download ${BASE}/ct/${resolved}.sh (curl exit ${rc})"
+    return "$rc"
+  }
+  bash -c "$script"
 }
 
 # Offer to update addons installed on top of the app. Addons drop an
