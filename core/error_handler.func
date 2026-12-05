@@ -227,6 +227,12 @@ _eh_refine_code() {
       code=249
     fi
     ;;
+  docker | docker-compose | podman)
+    # runc's sysctl write that AppArmor refuses inside LXC on older Proxmox hosts
+    if grep -qE 'runc create failed.*ip_unprivileged_port_start' <<<"$out"; then
+      code=10
+    fi
+    ;;
   go | cargo | rustc | make | cmake | ninja | meson | gcc | g++ | cc | zig | xcaddy | mvn | gradle | dotnet)
     code=153
     ;;
