@@ -635,15 +635,17 @@ pkg_update() {
     if ! $STD apk update; then
       msg_warn "apk update failed (dl-cdn.alpinelinux.org), trying alternate mirrors..."
       local alpine_mirrors="mirror.init7.net ftp.halifax.rwth-aachen.de mirrors.edge.kernel.org alpine.mirror.wearetriple.com mirror.leaseweb.com uk.alpinelinux.org dl-2.alpinelinux.org dl-4.alpinelinux.org"
-      local apk_ok=false
+      local apk_ok=false rel
+      rel="v$(grep -oE '^[0-9]+\.[0-9]+' /etc/alpine-release 2>/dev/null)"
+      [[ "$rel" == v ]] && rel=latest-stable
       # Fall back to the fixed order if shuf is absent: an empty list here would
       # skip every mirror and report "all mirrors failed" without trying one.
       for m in $(printf '%s\n' $alpine_mirrors | shuf 2>/dev/null || printf '%s\n' $alpine_mirrors); do
         if timeout 2 bash -c "echo >/dev/tcp/$m/80" 2>/dev/null; then
           msg_custom "${INFO}" "${YW}" "Attempting mirror: ${m}"
           cat <<EOF >/etc/apk/repositories
-http://$m/alpine/latest-stable/main
-http://$m/alpine/latest-stable/community
+http://$m/alpine/$rel/main
+http://$m/alpine/$rel/community
 EOF
           if $STD apk update; then
             msg_ok "CDN set to ${m}: tests passed"

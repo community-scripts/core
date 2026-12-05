@@ -1442,9 +1442,12 @@ EOF
  # Continue with standard container setup
  if [ "$var_os" == "alpine" ]; then
    sleep 3
-   pct exec "$CTID" -- /bin/sh -c 'cat <<EOF >/etc/apk/repositories
-https://dl-cdn.alpinelinux.org/alpine/latest-stable/main
-https://dl-cdn.alpinelinux.org/alpine/latest-stable/community
+   # The template's own release: latest-stable puts a newer release's packages
+   # on top of it once Alpine ships one, and their libraries no longer match.
+   pct exec "$CTID" -- /bin/sh -c 'rel="v$(grep -oE "^[0-9]+\.[0-9]+" /etc/alpine-release 2>/dev/null)"; [ "$rel" = v ] && rel=latest-stable
+cat <<EOF >/etc/apk/repositories
+https://dl-cdn.alpinelinux.org/alpine/$rel/main
+https://dl-cdn.alpinelinux.org/alpine/$rel/community
 EOF'
    # As for Debian below: with a dead resolver every mirror fails alike.
    if ! pct exec "$CTID" -- /bin/sh -c 'getent hosts dl-cdn.alpinelinux.org >/dev/null 2>&1'; then
@@ -1459,12 +1462,14 @@ EOF'
        [ -f /etc/profile.d/90-http-proxy.sh ] && . /etc/profile.d/90-http-proxy.sh
        set +a
        ALPINE_MIRRORS="mirror.init7.net ftp.halifax.rwth-aachen.de mirrors.edge.kernel.org alpine.mirror.wearetriple.com mirror.leaseweb.com uk.alpinelinux.org dl-2.alpinelinux.org dl-4.alpinelinux.org"
+       rel="v$(grep -oE "^[0-9]+\.[0-9]+" /etc/alpine-release 2>/dev/null)"
+       [ "$rel" = v ] && rel=latest-stable
        for m in $(printf "%s\n" $ALPINE_MIRRORS | shuf); do
-         if wget -q --spider --timeout=2 "http://$m/alpine/latest-stable/main/" 2>/dev/null; then
+         if wget -q --spider --timeout=2 "http://$m/alpine/$rel/main/" 2>/dev/null; then
             echo "  Attempting mirror: $m"
             cat <<EOF >/etc/apk/repositories
-http://$m/alpine/latest-stable/main
-http://$m/alpine/latest-stable/community
+http://$m/alpine/$rel/main
+http://$m/alpine/$rel/community
 EOF
             if apk update >/dev/null 2>&1 && apk add bash newt curl openssh nano mc ncurses jq >/dev/null 2>&1; then
               echo "  CDN set to $m: tests passed"
