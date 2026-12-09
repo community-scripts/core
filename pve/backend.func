@@ -278,11 +278,20 @@ _pve_dhcp_absent() {
 # ------------------------------------------------------------------------------
 _pct_start_failed() {
   local ctid="$1" out="${2:-}" reason line
-  # The last start attempt only, without systemd's own bookkeeping.
+  # The last start attempt only, without systemd's own bookkeeping. Proxmox 9
+  # logs "Started" where 8 logged "Starting", and nothing else: ten of those
+  # lines from containers long gone were all the report held.
   reason="$(journalctl -u "pve-container@${ctid}" -n 80 --no-pager -o cat 2>/dev/null |
-    awk '/^Starting pve-container@/ { n = 0; next } { l[++n] = $0 } END { for (i = 1; i <= n; i++) print l[i] }' |
+    awk '/^Start(ing|ed) pve-container@/ { n = 0; next } { l[++n] = $0 } END { for (i = 1; i <= n; i++) print l[i] }' |
     grep -vE '^pve-container@[0-9]+\.service: |^Failed to start pve-container@|To get more details, run the container in foreground mode' |
     tail -n 10 || true)"
+  # A hook that failed says only its exit status; what it printed, such as the
+  # mount error, is in the debug log of a start.
+  if [[ -z "$reason" && "$out" == *"lxc.hook."* ]]; then
+    reason="$(_cs_shield_hangup pct start "$ctid" --debug 2>&1 | sed -n 's/.* produced output: //p' | tail -n 6 || true)"
+    [[ "$(_cs_shield_hangup pct status "$ctid" 2>/dev/null)" != "status: running" ]] ||
+      _cs_shield_hangup pct stop "$ctid" >/dev/null 2>&1 || true
+  fi
   {
     echo "--- pct start ${ctid} ---"
     [[ -n "$out" ]] && echo "$out"
