@@ -95,6 +95,7 @@ on:
       - "tests/silent-verbose.sh"
       - "tests/github-release-noapi.sh"
       - "tests/check-release-ratelimit.sh"
+      - "tests/check-release-prefix.sh"
       - "tests/github-token-from-vars.sh"
       - "tests/vm-dialog-esc.sh"
       - "tests/forge-clean-install.sh"
@@ -200,6 +201,7 @@ on:
       - "tests/silent-verbose.sh"
       - "tests/github-release-noapi.sh"
       - "tests/check-release-ratelimit.sh"
+      - "tests/check-release-prefix.sh"
       - "tests/github-token-from-vars.sh"
       - "tests/vm-dialog-esc.sh"
       - "tests/forge-clean-install.sh"
@@ -445,6 +447,8 @@ jobs:
         run: bash tests/github-release-noapi.sh
       - name: Update check reads github.com when the API is rate limited
         run: bash tests/check-release-ratelimit.sh
+      - name: Update check takes the latest release that carries the tag prefix
+        run: bash tests/check-release-prefix.sh
       - name: var_github_token is used from the first call
         run: bash tests/github-token-from-vars.sh
       - name: Clean install keeps the target until extraction succeeds
