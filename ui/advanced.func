@@ -147,7 +147,19 @@ advanced_settings() {
   fi
 
   # Main wizard loop
+  local _prev_step=0 _going_back=0
   while [ $STEP -le $MAX_STEP ]; do
+    # Nobody can answer once the console is gone, and a dialog that fails reads as Back.
+    if [[ "${_CS_HANGUP:-}" == "1" ]]; then
+      msg_error "The terminal closed while the settings were being asked. Nothing was created."
+      exit 129
+    fi
+    # A step that shows nothing passes Back on; sending it forward again made
+    # Back a no-op on the step after it.
+    _going_back=0
+    ((STEP < _prev_step)) && _going_back=1
+    _prev_step=$STEP
+
     case $STEP in
 
     # ═══════════════════════════════════════════════════════════════════════════
@@ -824,7 +836,7 @@ advanced_settings() {
     22)
       if [[ "$_ct_type" == "1" ]]; then
         _enable_keyctl="1"
-        ((STEP++))
+        if ((_going_back)); then ((STEP--)); else ((STEP++)); fi
         continue
       fi
 
@@ -932,7 +944,7 @@ advanced_settings() {
 
       if [[ $host_ca_count -eq 0 ]]; then
         _inherit_host_ca="no"
-        ((STEP++))
+        if ((_going_back)); then ((STEP--)); else ((STEP++)); fi
         continue
       fi
 

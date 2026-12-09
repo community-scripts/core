@@ -143,7 +143,8 @@ prompt_for_github_token() {
 
   local token
   while true; do
-    read -rp "${TAB}Enter your GitHub PAT: " token </dev/tty
+    # A read that fails is a console that is gone, not an empty answer to ask about again.
+    read -rp "${TAB}Enter your GitHub PAT: " token </dev/tty || return 1
     # Trim leading/trailing whitespace
     token="$(echo "$token" | xargs)"
     if [[ -z "$token" ]]; then

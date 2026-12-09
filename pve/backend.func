@@ -1726,7 +1726,8 @@ EOF
         fi
         local custom_mirror=""
         while true; do
-          read -rp "  Enter a mirror hostname (or 'skip' to abort): " custom_mirror </dev/tty
+          # A read that fails is a console that is gone, not an empty answer to ask about again.
+          read -rp "  Enter a mirror hostname (or 'skip' to abort): " custom_mirror </dev/tty || custom_mirror="skip"
           [[ -z "$custom_mirror" ]] && continue
           [[ "$custom_mirror" == "skip" ]] && break
           [[ ! "$custom_mirror" =~ ^[a-zA-Z0-9._-]+$ ]] && {
