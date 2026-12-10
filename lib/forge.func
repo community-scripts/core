@@ -2005,8 +2005,9 @@ check_for_release() {
 
   # GH_INCLUDE_PRERELEASE was honoured by the deploy path and ignored here, so
   # a betas-only project reported "no update" and then deployed one anyway.
+  # A pin names its release, prerelease or not, and the deploy path takes it as it is.
   local pre="false"
-  [[ "${GH_INCLUDE_PRERELEASE:-0}" == "1" ]] && pre="true"
+  [[ "${GH_INCLUDE_PRERELEASE:-0}" == "1" || -n "$pinned_version_in" ]] && pre="true"
 
   local filter
   filter="$(_forge_stable_filter "$forge")"
