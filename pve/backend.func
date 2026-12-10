@@ -1359,15 +1359,22 @@ EOF
     msg_info "Waiting for the container network"
 
     # Wait for IP assignment (IPv4 or IPv6)
-    local ip_in_lxc="" _no_dhcp=""
+    local ip_in_lxc="" _ip6="" _no_dhcp="" _want_dhcp=""
+    [[ ",$(pct config "$CTID" 2>/dev/null | sed -n 's/^net0: //p')," == *",ip=dhcp,"* ]] && _want_dhcp=1
     for i in {1..60}; do
       # Try IPv4 first
       ip_in_lxc=$(pct exec "$CTID" -- ip -4 addr show dev eth0 2>/dev/null | awk '/inet / {print $2}' | cut -d/ -f1) || true
-      # Fallback to IPv6 if IPv4 not available
-      if [ -z "$ip_in_lxc" ]; then
-        ip_in_lxc=$(pct exec "$CTID" -- ip -6 addr show dev eth0 scope global 2>/dev/null | awk '/inet6 / {print $2}' | cut -d/ -f1 | head -n1) || true
-      fi
       [ -n "$ip_in_lxc" ] && break
+      # An address from a router advertisement is there within a second and
+      # says nothing about DHCP. Taken as "network is up", it sent 70 runs in
+      # four days on without IPv4, to fail on their package sources. So a
+      # container that asked for DHCP gets its twenty looks first.
+      _ip6=$(pct exec "$CTID" -- ip -6 addr show dev eth0 scope global 2>/dev/null | awk '/inet6 / {print $2}' | cut -d/ -f1 | head -n1) || true
+      if [ -n "$_ip6" ] && { [ -z "$_want_dhcp" ] || [ "$i" -gt 20 ]; }; then
+        [ -z "$_want_dhcp" ] || msg_warn "CT $CTID got no IPv4 address, only IPv6 (${_ip6})"
+        ip_in_lxc="$_ip6"
+        break
+      fi
       _pve_ct_gone_during_setup && exit "$_CS_SETUP_GONE_RC"
       # Without a DHCP server the remaining forty looks took four to eight
       # minutes to say what the bridge answers in five seconds.
@@ -1384,8 +1391,15 @@ EOF
       fi
     done
 
+    # No DHCP, but IPv6: enough only where GitHub answers over it (NAT64).
+    if [ -n "$_no_dhcp" ] && [ -n "$_ip6" ] && pct exec "$CTID" -- timeout 8 bash -c 'exec 3<>/dev/tcp/github.com/443' &>/dev/null; then
+      ip_in_lxc="$_ip6"
+    fi
+
     if [ -z "$ip_in_lxc" ]; then
-      if [ -n "$_no_dhcp" ]; then
+      if [ -n "$_no_dhcp" ] && [ -n "$_ip6" ]; then
+        msg_error "No IPv4 address assigned to CT $CTID (only IPv6 ${_ip6}): no DHCP server answers on its bridge"
+      elif [ -n "$_no_dhcp" ]; then
         msg_error "No IP assigned to CT $CTID: no DHCP server answers on its bridge"
       else
         msg_error "No IP assigned to CT $CTID after 60 attempts"
