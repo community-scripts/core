@@ -143,7 +143,8 @@ prompt_for_github_token() {
 
   local token
   while true; do
-    read -rp "${TAB}Enter your GitHub PAT: " token </dev/tty
+    # A read that fails is a console that is gone, not an empty answer to ask about again.
+    read -rp "${TAB}Enter your GitHub PAT: " token </dev/tty || return 1
     # Trim leading/trailing whitespace
     token="$(echo "$token" | xargs)"
     if [[ -z "$token" ]]; then
@@ -2007,8 +2008,9 @@ check_for_release() {
 
   # GH_INCLUDE_PRERELEASE was honoured by the deploy path and ignored here, so
   # a betas-only project reported "no update" and then deployed one anyway.
+  # A pin names its release, prerelease or not, and the deploy path takes it as it is.
   local pre="false"
-  [[ "${GH_INCLUDE_PRERELEASE:-0}" == "1" ]] && pre="true"
+  [[ "${GH_INCLUDE_PRERELEASE:-0}" == "1" || -n "$pinned_version_in" ]] && pre="true"
 
   local filter
   filter="$(_forge_stable_filter "$forge")"

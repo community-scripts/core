@@ -65,6 +65,7 @@ on:
       - "tests/forge-release-json.sh"
       - "tests/install-cleanup.sh"
       - "tests/console-hangup.sh"
+      - "tests/dead-terminal-prompts.sh"
       - "tests/setup-step-failures.sh"
       - "tests/pct-create-settings.sh"
       - "tests/pve-base-packages-net-facts.sh"
@@ -96,6 +97,7 @@ on:
       - "tests/github-release-noapi.sh"
       - "tests/check-release-ratelimit.sh"
       - "tests/check-release-prefix.sh"
+      - "tests/check-release-pinned-prerelease.sh"
       - "tests/github-token-from-vars.sh"
       - "tests/vm-dialog-esc.sh"
       - "tests/forge-clean-install.sh"
@@ -171,6 +173,7 @@ on:
       - "tests/forge-release-json.sh"
       - "tests/install-cleanup.sh"
       - "tests/console-hangup.sh"
+      - "tests/dead-terminal-prompts.sh"
       - "tests/setup-step-failures.sh"
       - "tests/pct-create-settings.sh"
       - "tests/pve-base-packages-net-facts.sh"
@@ -202,6 +205,7 @@ on:
       - "tests/github-release-noapi.sh"
       - "tests/check-release-ratelimit.sh"
       - "tests/check-release-prefix.sh"
+      - "tests/check-release-pinned-prerelease.sh"
       - "tests/github-token-from-vars.sh"
       - "tests/vm-dialog-esc.sh"
       - "tests/forge-clean-install.sh"
@@ -366,6 +370,8 @@ jobs:
         run: bash tests/install-cleanup.sh
       - name: Console hangup tests
         run: bash tests/console-hangup.sh
+      - name: A prompt nobody can answer ends instead of asking again
+        run: bash tests/dead-terminal-prompts.sh
       - name: Setup step failure tests
         run: bash tests/setup-step-failures.sh
       - name: pct create settings tests
@@ -449,6 +455,8 @@ jobs:
         run: bash tests/check-release-ratelimit.sh
       - name: Update check takes the latest release that carries the tag prefix
         run: bash tests/check-release-prefix.sh
+      - name: Update check offers a pinned prerelease
+        run: bash tests/check-release-pinned-prerelease.sh
       - name: var_github_token is used from the first call
         run: bash tests/github-token-from-vars.sh
       - name: Clean install keeps the target until extraction succeeds
