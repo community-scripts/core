@@ -91,11 +91,34 @@ resolve_script_name() {
   return $((net ? net : 1))
 }
 
+# Scripts graduate from DevScripts to the platform repo; containers built from
+# DevScripts keep its URL in /usr/bin/update.
+release_base() {
+  case "$BASE" in
+  */community-scripts/DevScripts/* | */community-scripts/ProxmoxVED/*) ;;
+  *) return 1 ;;
+  esac
+  if [[ -S /dev/incus/sock || -f /etc/profile.d/incus-motd.sh ]]; then
+    printf 'https://raw.githubusercontent.com/community-scripts/Incus/main'
+  else
+    printf 'https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main'
+  fi
+}
+
 # Pull and run the app update script. An unresolvable name used to curl a 404 into
 # bash -c "", which did nothing and still exited 0.
 run_app_update() {
-  local resolved script rc=0
+  local resolved script rc=0 moved
   resolved="$(resolve_script_name "$NAME")" || rc=$?
+  if ((rc == 1)) && moved="$(release_base)"; then
+    BASE="$moved"
+    rc=0
+    resolved="$(resolve_script_name "$NAME")" || rc=$?
+    if ((rc == 0)); then
+      export COMMUNITY_SCRIPTS_URL="$BASE"
+      msg_info "Script moved from DevScripts to ${BASE}"
+    fi
+  fi
   if ((rc == 1)); then
     msg_err "No update script found for '${NAME}' (${BASE}/ct/${NAME}.sh)"
     return 1
