@@ -36,7 +36,7 @@ _CS_CORE_DEFAULT_URL="${_CS_CORE_DEFAULT_URL:-https://raw.githubusercontent.com/
 # core/build.func can coexist because nothing resolves by basename.
 _cs_is_engine_path() {
   case "${1:-}" in
-  core/* | lxc/* | host/* | api/* | lib/* | ui/* | vm/* | pve/* | incus/*) return 0 ;;
+  core/* | lxc/* | host/* | api/* | lib/* | ui/* | vm/* | pve/* | incus/* | truenas/*) return 0 ;;
   *) return 1 ;;
   esac
 }
@@ -247,7 +247,7 @@ _CS_ENGINE_FILES=(
   lib/system.func host/validate.func
   pve/backend.func pve/vm-app.func pve/vm-core.func
   incus/backend.func incus/build.func incus/core.func incus/tools.func
-  incus/vm-core.func
+  incus/vm-core.func truenas/backend.func truenas/build.func
 )
 
 _cs_curl_has_parallel() {
@@ -382,6 +382,11 @@ esac
 
 if is_incus_lxc_backend; then
   _cs_source_func "incus/build.func"
+  return 0
+fi
+
+if is_truenas_host; then
+  _cs_source_func "truenas/build.func"
   return 0
 fi
 

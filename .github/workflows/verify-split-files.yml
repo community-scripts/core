@@ -22,6 +22,7 @@ on:
       - "vm/**"
       - "pve/**"
       - "incus/**"
+      - "truenas/**"
       - "tests/vm-iso-storage.sh"
       - "tests/vm-consoles.sh"
       - "tests/vm-helpers.sh"
@@ -129,6 +130,7 @@ on:
       - "vm/**"
       - "pve/**"
       - "incus/**"
+      - "truenas/**"
       - "tests/vm-iso-storage.sh"
       - "tests/vm-consoles.sh"
       - "tests/vm-helpers.sh"
@@ -227,7 +229,7 @@ on:
   workflow_dispatch:
 
 env:
-  ENGINE_DIRS: core lxc host api lib ui vm pve incus
+  ENGINE_DIRS: core lxc host api lib ui vm pve incus truenas
 
 jobs:
   verify:

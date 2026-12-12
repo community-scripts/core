@@ -1,0 +1,451 @@
+#!/usr/bin/env bash
+# Copyright (c) 2021-2026 community-scripts ORG
+# License: MIT | https://github.com/community-scripts/core/raw/main/LICENSE
+
+# ==============================================================================
+# TRUENAS-BUILD.FUNC - TRUENAS ENTRY + HOOKS OVER SHARED BUILD UI
+# ==============================================================================
+# Loaded by core/build.func on a TrueNAS 27+ host. A container created here
+# detects as a plain container afterwards and updates like one on Proxmox VE.
+# ==============================================================================
+
+[[ -n "${_TRUENAS_BUILD_FUNC_LOADED:-}" ]] && return
+_TRUENAS_BUILD_FUNC_LOADED=1
+
+_CS_CURL_RETRY=(--retry 3 --retry-delay 1 --retry-connrefused --connect-timeout 10)
+
+# The message, log and spinner layer of the Incus backend has nothing of Incus
+# in it but the name, and nothing in it calls the incus client.
+if [[ -z "${_INCUS_CORE_FUNC_LOADED:-}" ]]; then
+  _cs_source_func "incus/core.func"
+  load_incus_functions
+  incus_catch_errors
+fi
+if [[ -z "${_INCUS_TOOLS_FUNC_LOADED:-}" ]]; then
+  _cs_source_func "incus/tools.func"
+  incus_install_compat_aliases
+fi
+
+export TELEMETRY_PLATFORM="truenas"
+
+# ==============================================================================
+# SECTION 1: INITIALIZATION
+# ==============================================================================
+
+truenas_variables() {
+  NSAPP=$(echo "${APP,,}" | tr -d ' ')
+  var_install="${NSAPP}-install"
+  INTEGER='^[0-9]+([.][0-9]+)?$'
+  HOST_NAME=$(hostname 2>/dev/null || uname -n)
+  PVEHOST_NAME="$HOST_NAME"
+  DIAGNOSTICS="no"
+  METHOD="default"
+  RANDOM_UUID="$(cat /proc/sys/kernel/random/uuid)"
+  SESSION_ID="${RANDOM_UUID:0:8}"
+  EXECUTION_ID="${EXECUTION_ID:-$RANDOM_UUID}"
+  local _log_dir
+  _log_dir="$(community_scripts_dir)/logs"
+  mkdir -p "$_log_dir" 2>/dev/null || _log_dir="/tmp"
+  TRUENAS_BUILD_LOG="${_log_dir}/truenas-create-${SESSION_ID}.log"
+  touch "$TRUENAS_BUILD_LOG" 2>/dev/null || TRUENAS_BUILD_LOG="/tmp/truenas-create-${SESSION_ID}.log"
+  BUILD_LOG="$TRUENAS_BUILD_LOG"
+  combined_log="${TRUENAS_BUILD_LOG%/*}/truenas-install-${SESSION_ID}-combined.log"
+  # Where the borrowed message layer writes.
+  INCUS_BUILD_LOG="$TRUENAS_BUILD_LOG"
+  _INCUS_HOST_LOGFILE="$TRUENAS_BUILD_LOG"
+  CTTYPE="${CTTYPE:-${CT_TYPE:-1}}"
+  PVEVERSION="TrueNAS $(cat /etc/version 2>/dev/null || echo unknown)"
+  KERNEL_VERSION="$(uname -r)"
+  if [[ -n "${var_cpu:-}" && "${var_cpu}" =~ ^[0-9]+$ ]]; then export APP_DEFAULT_CPU="${var_cpu}"; fi
+  if [[ -n "${var_ram:-}" && "${var_ram}" =~ ^[0-9]+$ ]]; then export APP_DEFAULT_RAM="${var_ram}"; fi
+  if [[ -n "${var_disk:-}" && "${var_disk}" =~ ^[0-9]+$ ]]; then export APP_DEFAULT_DISK="${var_disk}"; fi
+  declare -f parse_dev_mode &>/dev/null && parse_dev_mode || true
+}
+
+truenas_check() {
+  local tool version major
+  for tool in midclt truenas-nsexec jq zfs; do
+    command -v "$tool" >/dev/null 2>&1 || {
+      msg_error "${tool} not found - containers need TrueNAS 27 or later"
+      exit 105
+    }
+  done
+  version="$(cat /etc/version 2>/dev/null || true)"
+  major="${version%%.*}"
+  if ! [[ "$major" =~ ^[0-9]+$ ]] || ((major < 27)); then
+    msg_error "TrueNAS ${version:-unknown} is not supported - containers need TrueNAS 27 or later"
+    exit 105
+  fi
+  if [[ -z "$(truenas_get_pools)" ]]; then
+    msg_error "No pool is set up for containers (Containers > Configuration in the TrueNAS UI)"
+    exit 213
+  fi
+}
+
+# After a create or configure failure, offer to remove what is left behind.
+truenas_offer_orphan_cleanup() {
+  [[ "${TRUENAS_ORPHAN_HANDLED:-}" == "1" ]] && return 0
+  [[ "${TRUENAS_CT_CREATED:-}" != "1" ]] && return 0
+  [[ "${TRUENAS_BUILD_OK:-}" == "1" ]] && return 0
+  [[ -z "${CT_NAME:-}" ]] && return 0
+  truenas_container_exists "${CT_NAME}" || return 0
+  [[ "${DEV_MODE_KEEP:-false}" == "true" ]] && return 0
+
+  TRUENAS_ORPHAN_HANDLED=1
+  export TRUENAS_ORPHAN_HANDLED
+  set +e
+  trap - ERR
+
+  echo ""
+  msg_warn "Incomplete container ${CT_NAME} left behind (create/configure failed)"
+  echo -e "  ${GN}1)${CL} Remove container and exit"
+  echo -e "  ${GN}2)${CL} Keep container for debugging"
+  echo ""
+  echo -en "${YW}Select option [1-2] (default: 1, auto-remove in 60s): ${CL}"
+  local response=""
+  if read -t 60 -r response </dev/tty 2>/dev/null && [[ "${response:-1}" == "2" ]]; then
+    echo -e "\n${TAB}${YW}Container ${CT_NAME} kept for debugging${CL}"
+    echo -e "${TAB}${INFO} Access: ${GN}truenas-nsexec ${CT_NAME}${CL}"
+  else
+    echo ""
+    truenas_delete_container "${CT_NAME}"
+  fi
+}
+
+# ==============================================================================
+# SECTION 2: SHARED UI + BACKEND
+# ==============================================================================
+
+lxc_backend_uses_named_containers() { return 0; }
+
+get_next_container_identifier() {
+  truenas_get_next_name "$NSAPP"
+}
+
+populate_advanced_bridge_menu() {
+  BRIDGES=""
+  BRIDGE_MENU_OPTIONS=()
+  local kind name label
+  while read -r kind name; do
+    [[ -z "$name" ]] && continue
+    case "$kind" in
+    BRIDGE)
+      if [[ "$name" == "truenasbr0" ]]; then
+        label="NAT - not reachable from your LAN"
+      else
+        label="bridge"
+      fi
+      ;;
+    MACVLAN) label="LAN (macvlan) - the host itself cannot reach it" ;;
+    *) continue ;;
+    esac
+    BRIDGES="${name}"$'\n'"${BRIDGES}"
+    BRIDGE_MENU_OPTIONS+=("$name" "$label")
+  done < <(_tn_nic_choices)
+  BRIDGES=$(echo "$BRIDGES" | grep -v '^\s*$' | sort -u || true)
+  [[ -z "$BRIDGES" ]] && BRIDGES="truenasbr0"$'\n' && BRIDGE_MENU_OPTIONS=("truenasbr0" "NAT - not reachable from your LAN")
+  return 0
+}
+
+_tn_sync_from_pve_settings() {
+  local _name="${CT_ID:-${HN:-$NSAPP}}"
+  CT_NAME=$(echo "${_name}" | tr '[:upper:]' '[:lower:]' | tr -d ' ' | tr '_' '-')
+  CTID="$CT_NAME"
+  IMAGE_OS="${var_os:-debian}"
+  IMAGE_OS="${IMAGE_OS,,}"
+  IMAGE_VERSION="${var_version:-13}"
+  CONTAINER_STORAGE="${CONTAINER_STORAGE:-${var_container_storage:-}}"
+  if [[ -z "$CONTAINER_STORAGE" ]]; then
+    CONTAINER_STORAGE="$(truenas_get_pools | head -n 1)"
+  fi
+  SSH="${SSH_ROOT:-${SSH:-no}}"
+  BRG="${BRG:-$(truenas_pick_default_network)}"
+
+  local mac_val="${MAC:-}"
+  mac_val="${mac_val#*,hwaddr=}"
+  mac_val="${mac_val#hwaddr=}"
+  MAC="$mac_val"
+
+  local vlan_val="${VLAN_TAG:-${VLAN:-}}"
+  vlan_val="${vlan_val#*,tag=}"
+  vlan_val="${vlan_val#tag=}"
+  VLAN_TAG="$vlan_val"
+
+  local mtu_val="${MTU:-}"
+  mtu_val="${mtu_val#*,mtu=}"
+  mtu_val="${mtu_val#mtu=}"
+  MTU="$mtu_val"
+}
+
+_cs_source_func "ui/build-ui.func"
+
+eval "$(declare -f base_settings | sed '1s/base_settings/_pve_base_settings/')"
+base_settings() {
+  [[ -n "${NSAPP:-}" ]] || return 0
+  [[ -z "${var_brg:-}" ]] && var_brg="$(truenas_pick_default_network)"
+  _pve_base_settings "$@"
+}
+
+_cs_source_func "truenas/backend.func"
+
+# ==============================================================================
+# SECTION 3: PLATFORM OVERRIDES
+# ==============================================================================
+
+pve_check() { truenas_check; }
+arm64_notice() { :; }
+ssh_check() { :; }
+storage_content_check() { return 0; }
+validate_gateway_in_subnet() { return 0; }
+
+# truenas-nsexec and the container datasets are root's.
+root_check() {
+  if [[ "$(id -u)" -ne 0 ]]; then
+    msg_error "Please run this script as root (sudo -i)."
+    exit 104
+  fi
+}
+
+validate_container_id() {
+  local id="${1:-}"
+  [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || return 1
+  truenas_container_exists "$id" && return 1
+  return 0
+}
+
+get_valid_container_id() {
+  local suggested="${1:-$NSAPP}"
+  suggested=$(echo "${suggested,,}" | tr -d ' ' | tr '_' '-')
+  while ! validate_container_id "$suggested"; do
+    suggested="$(truenas_get_next_name "$suggested")"
+  done
+  echo "$suggested"
+}
+
+validate_bridge() {
+  local bridge="${1:-}"
+  [[ -n "$bridge" ]] && _tn_nic_choices | awk '{print $2}' | grep -qxF "$bridge"
+}
+
+ensure_global_default_vars_file() {
+  local dir vf
+  dir="$(community_scripts_dir)"
+  vf="${dir}/default.vars"
+  mkdir -p "$dir" 2>/dev/null || true
+  [[ -f "$vf" ]] || touch "$vf" 2>/dev/null || true
+  echo "$vf"
+}
+
+get_app_defaults_path() {
+  local n="${NSAPP:-${APP,,}}"
+  echo "$(community_scripts_dir)/defaults/${n}.vars"
+}
+
+# The telemetry service does not know this platform yet.
+diagnostics_check() {
+  DIAGNOSTICS="no"
+  export DIAGNOSTICS
+}
+
+select_storage() {
+  local purpose="${1:-container}"
+  local options=() pool free_gb
+  while IFS= read -r pool; do
+    [[ -z "$pool" ]] && continue
+    free_gb=$(truenas_pool_free_gb "$pool" 2>/dev/null || echo "?")
+    options+=("$pool" "free ~${free_gb}GB")
+  done < <(truenas_get_pools)
+  [[ ${#options[@]} -eq 0 ]] && return 1
+
+  if [[ ${#options[@]} -eq 2 ]]; then
+    STORAGE_RESULT="${options[0]}"
+  else
+    STORAGE_RESULT=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "TRUENAS POOL" \
+      --menu "Select the pool for ${purpose}" 18 76 8 \
+      "${options[@]}" 3>&1 1>&2 2>&3) || return 1
+  fi
+
+  free_gb=$(truenas_pool_free_gb "$STORAGE_RESULT" 2>/dev/null || echo "?")
+  STORAGE_INFO="Free: ~${free_gb}GB"
+  if [[ "$purpose" == "template" ]]; then
+    TEMPLATE_STORAGE="$STORAGE_RESULT"
+    TEMPLATE_STORAGE_INFO="$STORAGE_INFO"
+  else
+    CONTAINER_STORAGE="$STORAGE_RESULT"
+  fi
+  return 0
+}
+
+choose_and_set_storage_for_file() {
+  local vf="$1" class="$2" key=""
+  case "$class" in
+  container) key="var_container_storage" ;;
+  template) key="var_template_storage" ;;
+  *)
+    msg_error "Unknown storage class: $class"
+    return 1
+    ;;
+  esac
+  select_storage "$class" || {
+    msg_error "No pool is set up for containers"
+    return 1
+  }
+  _write_storage_to_vars "$vf" "$key" "$STORAGE_RESULT"
+  if [[ "$class" == "container" ]]; then
+    export var_container_storage="$STORAGE_RESULT"
+    export CONTAINER_STORAGE="$STORAGE_RESULT"
+  else
+    export var_template_storage="$STORAGE_RESULT"
+    export TEMPLATE_STORAGE="$STORAGE_RESULT"
+  fi
+}
+
+ensure_storage_selection_for_vars_file() {
+  local vf="${1:-}"
+  [[ -z "$vf" ]] && vf="$(community_scripts_dir)/default.vars"
+  [[ -f "$vf" ]] || {
+    mkdir -p "$(dirname "$vf")" 2>/dev/null || true
+    touch "$vf" 2>/dev/null || true
+  }
+
+  local ct="${var_container_storage:-}"
+  [[ -z "$ct" ]] && ct=$(_vars_file_value "$vf" var_container_storage)
+  if [[ -n "$ct" ]] && truenas_get_pools | grep -qxF "$ct"; then
+    CONTAINER_STORAGE="$ct"
+  else
+    choose_and_set_storage_for_file "$vf" container
+  fi
+  TEMPLATE_STORAGE="$CONTAINER_STORAGE"
+}
+
+install_ssh_keys_into_ct() {
+  [[ "${SSH:-no}" != "yes" ]] && return 0
+  : "${SSH_KEYS_FILE:=}"
+  if [[ -z "$SSH_KEYS_FILE" || ! -s "$SSH_KEYS_FILE" ]] && [[ -n "${SSH_AUTHORIZED_KEY:-}" ]]; then
+    SSH_KEYS_FILE="$(mktemp)"
+    printf '%s\n' "$SSH_AUTHORIZED_KEY" >"$SSH_KEYS_FILE"
+  fi
+  if [[ -n "$SSH_KEYS_FILE" && -s "$SSH_KEYS_FILE" ]]; then
+    msg_info "Installing selected SSH keys into CT ${CTID}"
+    truenas_ct_exec sh -c 'mkdir -p /root/.ssh && chmod 700 /root/.ssh && cat >/root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys' <"$SSH_KEYS_FILE" || {
+      msg_error "write authorized_keys failed"
+      return 1
+    }
+    msg_ok "Installed SSH keys into CT ${CTID}"
+    return 0
+  fi
+  msg_warn "No SSH keys to install (skipping)."
+  return 0
+}
+
+destroy_lxc() {
+  truenas_delete_container "${1:-${CT_NAME:-$CTID}}"
+}
+
+ensure_log_on_host() {
+  [[ -z "${CT_UUID:-}" || -z "${SESSION_ID:-}" ]] && return 0
+  _tn_build_combined_log >/dev/null 2>&1 || true
+}
+
+api_exit_script() {
+  local exit_code=$?
+  if [[ "$exit_code" -ne 0 ]]; then
+    post_update_to_api "failed" "$exit_code" 2>/dev/null || true
+    ensure_log_on_host 2>/dev/null || true
+    truenas_offer_orphan_cleanup
+  elif [[ "${POST_TO_API_DONE:-}" == "true" && "${POST_UPDATE_DONE:-}" != "true" ]]; then
+    post_update_to_api "aborted" "0" 2>/dev/null || true
+  fi
+  [[ -z "${_TRUENAS_PULL_DIR:-}" ]] || rm -rf "$_TRUENAS_PULL_DIR"
+}
+
+header_info() {
+  local app_name header_content=""
+  app_name=$(echo "${APP,,}" | tr -d ' ')
+  if declare -f get_header >/dev/null 2>&1; then
+    header_content=$(get_header "$app_name" 2>/dev/null || true)
+  fi
+  clear 2>/dev/null || true
+  if [[ -n "$header_content" ]]; then
+    echo "$header_content"
+  else
+    echo "${_CS_FALLBACK_HEADER:-Community Scripts}"
+    echo "  ${APP:-}"
+  fi
+  return 0
+}
+
+# ==============================================================================
+# SECTION 4: CT SCRIPT ENTRYPOINTS
+# ==============================================================================
+
+# This file only loads on the host, so there is no update path to fall into.
+start() {
+  install_script || return 0
+  return 0
+}
+
+build_container() {
+  truenas_build_container
+}
+
+# ct_exec <command...> - run a command in the new container
+ct_exec() {
+  truenas_ct_exec "$@"
+}
+
+# ct_restart - reboot the new container
+ct_restart() {
+  truenas_ct_stop || truenas_ct_stop force || true
+  truenas_ct_start && _tn_wait_exec
+}
+
+# ct_exec_hint <command> - what to type on this host to run it in the container
+ct_exec_hint() {
+  echo "truenas-nsexec ${CT_NAME} -- $*"
+}
+
+# ct_attach_volume <size in GB> <mount point>
+ct_attach_volume() {
+  msg_error "A separate volume at ${2:-?} is not supported on TrueNAS yet"
+  return 1
+}
+
+description() {
+  CTID="${CT_NAME:-$CTID}"
+  IP="$(truenas-nsexec -T -n "${CT_UUID}" -- ip -4 -o addr show scope global 2>/dev/null | awk '{print $4; exit}' | cut -d/ -f1)" || IP=""
+  export IP
+  post_update_to_api "done" "none" 2>/dev/null || true
+}
+
+variables() {
+  truenas_variables
+}
+
+_tn_on_err() {
+  local _ec=$?
+  [[ $_ec -eq 0 ]] && return 0
+  post_update_to_api "failed" "$_ec" 2>/dev/null || true
+  ensure_log_on_host 2>/dev/null || true
+}
+
+_tn_on_signal() {
+  local code="$1"
+  post_update_to_api "failed" "$code" 2>/dev/null || true
+  exit "$code"
+}
+
+# A closed console is not an abort: the install runs detached in the container.
+_tn_on_hangup() {
+  local log="${LOGFILE:-${TRUENAS_BUILD_LOG:-}}"
+  [[ -n "$log" ]] || log="/tmp/truenas-hangup-${SESSION_ID:-$$}.log"
+  exec </dev/null >>"$log" 2>&1
+  export _CS_HANGUP=1 _CS_HANGUP_LOG="$log" CS_STDIN_OK=0
+  echo "[WARN] $(date '+%Y-%m-%d %H:%M:%S') The terminal closed; continuing, output follows here."
+}
+
+trap 'api_exit_script' EXIT
+trap '_tn_on_err' ERR
+trap '_tn_on_hangup' SIGHUP
+trap '_tn_on_signal 130' SIGINT
+trap '_tn_on_signal 143' SIGTERM

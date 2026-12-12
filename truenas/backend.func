@@ -1,0 +1,852 @@
+#!/usr/bin/env bash
+# Copyright (c) 2021-2026 community-scripts ORG
+# License: MIT | https://github.com/community-scripts/core/raw/main/LICENSE
+
+# ==============================================================================
+# TRUENAS-BACKEND.FUNC - CONTAINER CREATION ON TRUENAS 27+
+# ==============================================================================
+# A TrueNAS container is a libvirt-LXC domain owned by the middleware.
+# Everything that creates or changes one goes through `midclt call container.*`;
+# commands inside a running one go through `truenas-nsexec`, the tool the web
+# shell uses. Requires truenas/build.func to be loaded first.
+# ==============================================================================
+
+[[ -n "${_TRUENAS_BACKEND_LOADED:-}" ]] && return
+_TRUENAS_BACKEND_LOADED=1
+_TRUENAS_PULL_DIR=""
+
+_tn_logfile() {
+  echo "${LOGFILE:-${TRUENAS_BUILD_LOG:-/dev/null}}"
+}
+
+# ------------------------------------------------------------------------------
+# Middleware
+# ------------------------------------------------------------------------------
+
+# tn_ct_json [name] - the container's record, nothing when there is none
+tn_ct_json() {
+  local name="${1:-${CT_NAME:-}}" filter
+  filter="$(jq -cn --arg n "$name" '[["name","=",$n]]')"
+  midclt call container.query "$filter" 2>/dev/null | jq -c '.[0] // empty' 2>/dev/null || true
+}
+
+truenas_container_exists() {
+  [[ -n "$(tn_ct_json "${1:-}")" ]]
+}
+
+truenas_get_next_name() {
+  local base="${1:-ct}" counter=0 name
+  name="$base"
+  while truenas_container_exists "$name"; do
+    counter=$((counter + 1))
+    name="${base}-${counter}"
+  done
+  echo "$name"
+}
+
+# start returns at once, stop and delete return a job id: the state is the only
+# thing all three agree on.
+_tn_wait_state() {
+  local id="$1" want="$2" limit="${3:-120}" waited=0 state=""
+  while ((waited < limit)); do
+    state="$(midclt call container.get_instance "$id" 2>/dev/null | jq -r '.status.state // empty' 2>/dev/null)" || state=""
+    [[ "$state" == "$want" ]] && return 0
+    sleep 2
+    waited=$((waited + 2))
+  done
+  return 1
+}
+
+truenas_ct_start() {
+  midclt call container.start "${CT_DBID}" >>"$(_tn_logfile)" 2>&1 || return 1
+  _tn_wait_state "${CT_DBID}" RUNNING 60
+}
+
+truenas_ct_stop() {
+  local opts='{"force_after_timeout":true}'
+  [[ "${1:-}" == "force" ]] && opts='{"force":true}'
+  midclt call container.stop "${CT_DBID}" "$opts" >>"$(_tn_logfile)" 2>&1 || true
+  _tn_wait_state "${CT_DBID}" STOPPED 120
+}
+
+truenas_delete_container() {
+  local name="${1:-${CT_NAME:-}}" id waited=0
+  [[ -z "$name" ]] && {
+    msg_error "No container name"
+    return 1
+  }
+  id="$(tn_ct_json "$name" | jq -r '.id // empty')"
+  if [[ -z "$id" ]]; then
+    msg_warn "Container ${name} does not exist"
+    return 0
+  fi
+  msg_info "Deleting ${name}"
+  midclt call container.delete "$id" '{"force":true}' >>"$(_tn_logfile)" 2>&1 || true
+  while truenas_container_exists "$name"; do
+    ((waited >= 120)) && {
+      msg_error "Container ${name} is still there after 120s (see the log)"
+      return 1
+    }
+    sleep 2
+    waited=$((waited + 2))
+  done
+  msg_ok "Deleted ${name}"
+}
+
+# ------------------------------------------------------------------------------
+# Guest access
+# ------------------------------------------------------------------------------
+
+# -T: never a pty. With one, apt's tcsetattr fails and takes the shell with it.
+truenas_ct_exec() {
+  truenas-nsexec -T "${CT_UUID}" -- "$@"
+}
+
+# _tn_push_text <guest path> - stdin becomes the file. Not an argument: one
+# argument is capped at 128 KiB and install.func alone is more than half of it.
+_tn_push_text() {
+  truenas_ct_exec sh -c 'cat >"$1"' sh "$1"
+}
+
+_tn_wait_exec() {
+  local waited=0
+  while ! truenas-nsexec -T -n "${CT_UUID}" -- true &>/dev/null; do
+    sleep 2
+    waited=$((waited + 2))
+    ((waited >= 60)) && return 1
+  done
+  return 0
+}
+
+_tn_pull_guest_text() {
+  local tmp
+  tmp="$(mktemp "${2}.XXXXXX")" || return 1
+  timeout 20 truenas-nsexec -T -n "${CT_UUID}" -- cat "$1" 2>/dev/null | head -c "${3:-8388608}" >"$tmp" || true
+  if [[ -s "$tmp" ]] && mv -f "$tmp" "$2"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+# ------------------------------------------------------------------------------
+# Storage
+# ------------------------------------------------------------------------------
+
+truenas_get_pools() {
+  midclt call container.pool_choices 2>/dev/null | jq -r 'keys[]' 2>/dev/null || true
+}
+
+truenas_pool_free_gb() {
+  local pool="$1" bytes
+  bytes="$(zfs get -Hp -o value available "$pool" 2>/dev/null)" || bytes=""
+  [[ "$bytes" =~ ^[0-9]+$ ]] || return 1
+  echo $((bytes / 1073741824))
+}
+
+validate_storage_space() {
+  local pool="$1" need_gb="${2:-0}" show_dialog="${3:-no}" free_gb
+  free_gb="$(truenas_pool_free_gb "$pool")" || return 0
+  if ((free_gb < need_gb)); then
+    if [[ "$show_dialog" == "yes" ]]; then
+      whiptail --msgbox "Not enough space on pool '${pool}'.\n\nRequired: ${need_gb}GB\nFree: ${free_gb}GB" 12 60 2>/dev/null || true
+    fi
+    return 1
+  fi
+  return 0
+}
+
+check_storage_support() {
+  [[ -n "$(truenas_get_pools)" ]]
+}
+
+# ------------------------------------------------------------------------------
+# Network
+# ------------------------------------------------------------------------------
+
+_tn_nic_choices() {
+  midclt call container.device.nic_attach_choices 2>/dev/null |
+    jq -r 'to_entries[] | .key as $k | .value[] | "\($k) \(.)"' 2>/dev/null || true
+}
+
+# truenasbr0 is the middleware's own NAT bridge and not reachable from the LAN.
+# A bridge the operator built is; without one, macvlan on the interface that
+# carries the default route is.
+truenas_pick_default_network() {
+  local choices uplink pick
+  choices="$(_tn_nic_choices)"
+  pick="$(awk '$1 == "BRIDGE" && $2 != "truenasbr0" {print $2; exit}' <<<"$choices")"
+  if [[ -z "$pick" ]]; then
+    uplink="$(ip -4 route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')"
+    [[ -n "$uplink" ]] && pick="$(awk -v u="$uplink" '$1 == "MACVLAN" && $2 == u {print $2; exit}' <<<"$choices")"
+  fi
+  echo "${pick:-truenasbr0}"
+}
+
+_tn_guest_iface() {
+  truenas-nsexec -T -n "${CT_UUID}" -- sh -c "ip -o link show | awk -F': ' '\$2 !~ /^lo/ {sub(/@.*/, \"\", \$2); print \$2; exit}'" 2>/dev/null || true
+}
+
+# The middleware has no address setting for a container NIC, so a static
+# address is written into the guest.
+_tn_apply_static_ip() {
+  local gw="${GATE:-}" ns="${NS:-}" iface log
+  log="$(_tn_logfile)"
+  gw="${gw#,gw=}"
+  ns="${ns#-nameserver=}"
+  iface="$(_tn_guest_iface)"
+  iface="${iface:-eth0}"
+
+  if truenas_ct_exec test -d /etc/systemd/network 2>/dev/null; then
+    {
+      printf '[Match]\nName=%s\n\n[Network]\nAddress=%s\n' "$iface" "$NET"
+      [[ -n "$gw" ]] && printf 'Gateway=%s\n' "$gw"
+      [[ -n "$ns" ]] && printf 'DNS=%s\n' "$ns"
+      true
+    } | _tn_push_text /etc/systemd/network/05-community-scripts.network >>"$log" 2>&1 || return 1
+    truenas_ct_exec systemctl restart systemd-networkd >>"$log" 2>&1 || return 1
+  elif truenas_ct_exec test -f /etc/network/interfaces 2>/dev/null; then
+    {
+      printf 'auto lo\niface lo inet loopback\n\nauto %s\niface %s inet static\n    address %s\n' "$iface" "$iface" "$NET"
+      [[ -n "$gw" ]] && printf '    gateway %s\n' "$gw"
+      true
+    } | _tn_push_text /etc/network/interfaces >>"$log" 2>&1 || return 1
+    if [[ -n "$ns" ]]; then
+      printf 'nameserver %s\n' "$ns" | _tn_push_text /etc/resolv.conf >>"$log" 2>&1 || true
+    fi
+    truenas_ct_exec sh -c 'ifdown "$1" 2>/dev/null; ip addr flush dev "$1"; ifup "$1"' sh "$iface" >>"$log" 2>&1 || return 1
+  else
+    return 1
+  fi
+}
+
+truenas_wait_for_network() {
+  msg_info "Waiting for the container network"
+  local ip_in_lxc="" i max_wait=60
+  for ((i = 1; i <= max_wait; i++)); do
+    ip_in_lxc="$(truenas-nsexec -T -n "${CT_UUID}" -- ip -4 -o addr show scope global 2>/dev/null | awk '{print $4; exit}' | cut -d/ -f1)" || true
+    [[ -z "$ip_in_lxc" ]] && { ip_in_lxc="$(truenas-nsexec -T -n "${CT_UUID}" -- ip -6 -o addr show scope global 2>/dev/null | awk '{print $4; exit}' | cut -d/ -f1)" || true; }
+    [[ -n "$ip_in_lxc" ]] && break
+    sleep 1
+  done
+
+  if [[ -z "$ip_in_lxc" ]]; then
+    msg_warn "No IP assigned to ${CT_NAME} after ${max_wait}s - continuing anyway"
+    export IP=""
+    return 0
+  fi
+
+  if truenas-nsexec -T -n "${CT_UUID}" -- ping -c 1 -W 2 1.1.1.1 &>/dev/null ||
+    truenas-nsexec -T -n "${CT_UUID}" -- sh -c 'timeout 3 bash -c "exec 3<>/dev/tcp/1.1.1.1/443"' &>/dev/null; then
+    msg_ok "Network reachable (${ip_in_lxc})"
+  else
+    msg_warn "Network configured (IP: ${ip_in_lxc}) but the connectivity test failed"
+  fi
+  export IP="$ip_in_lxc"
+}
+
+# ------------------------------------------------------------------------------
+# Image
+# ------------------------------------------------------------------------------
+
+# The registry names an image <os>:<release>:<arch>:<variant>; Debian, Ubuntu
+# and Devuan releases go by codename there.
+_tn_image_release() {
+  local os="$1" ver="$2"
+  case "$os" in
+  debian)
+    case "$ver" in
+    12) ver="bookworm" ;;
+    13) ver="trixie" ;;
+    14) ver="forky" ;;
+    esac
+    ;;
+  ubuntu)
+    case "$ver" in
+    22 | 22.04) ver="jammy" ;;
+    24 | 24.04) ver="noble" ;;
+    26 | 26.04) ver="resolute" ;;
+    esac
+    ;;
+  devuan)
+    case "$ver" in
+    5 | 5.0) ver="daedalus" ;;
+    6 | 6.0) ver="excalibur" ;;
+    esac
+    ;;
+  centos) [[ "$ver" =~ ^[0-9]+$ ]] && ver="${ver}-Stream" ;;
+  archlinux) ver="current" ;;
+  esac
+  echo "$ver"
+}
+
+_tn_resolve_image() {
+  local arch os registry
+  arch="$(uname -m)"
+  case "$arch" in
+  x86_64) arch="amd64" ;;
+  aarch64) arch="arm64" ;;
+  esac
+  os="${IMAGE_OS}"
+  [[ "$os" == "arch" ]] && os="archlinux"
+  [[ "$os" == "rocky" ]] && os="rockylinux"
+  TRUENAS_IMAGE_NAME="${os}:$(_tn_image_release "$os" "${IMAGE_VERSION}"):${arch}:default"
+  TRUENAS_IMAGE_VERSION=""
+  registry="$(midclt call container.image.query_registry 2>>"$(_tn_logfile)")" || return 1
+  TRUENAS_IMAGE_VERSION="$(jq -r --arg n "$TRUENAS_IMAGE_NAME" '[.[] | select(.name == $n) | .versions[].version] | last // empty' <<<"$registry" 2>/dev/null)" || TRUENAS_IMAGE_VERSION=""
+  [[ -n "$TRUENAS_IMAGE_VERSION" ]]
+}
+
+# ------------------------------------------------------------------------------
+# Create
+# ------------------------------------------------------------------------------
+
+_tn_create_accepts() {
+  midclt call core.get_methods 2>/dev/null |
+    jq -e --arg k "$1" '.["container.create"].accepts[0].properties | has($k)' >/dev/null 2>&1
+}
+
+_tn_prepare_install_exports() {
+  export FUNCTIONS_FILE_PATH="$(_cs_fetch_text "lxc/install.func")"
+
+  export DIAGNOSTICS="${DIAGNOSTICS:-no}"
+  export RANDOM_UUID="${RANDOM_UUID}"
+  export EXECUTION_ID="${EXECUTION_ID}"
+  export SESSION_ID="${SESSION_ID}"
+  export tz="${timezone:-UTC}"
+  export APPLICATION="$APP"
+  export app="$NSAPP"
+  export PASSWORD="${PW:-}"
+  export VERBOSE="${VERBOSE:-no}"
+  export SSH_ROOT="${SSH:-no}"
+  export SSH_AUTHORIZED_KEY="${SSH_AUTHORIZED_KEY:-}"
+  export CTID="$CT_NAME"
+  export CTTYPE="${CT_TYPE:-1}"
+  export PCT_OSTYPE="${var_os:-debian}"
+  export PCT_OSVERSION="${var_version:-13}"
+  export PCT_DISK_SIZE="${DISK_SIZE}"
+  export IPV6_METHOD="${IPV6_METHOD:-auto}"
+  export APPLICATION_VERSION="${var_appversion:-}"
+
+  declare -f cs_testing_state >/dev/null 2>&1 && cs_testing_state
+
+  export BUILD_LOG="${BUILD_LOG:-$TRUENAS_BUILD_LOG}"
+  export INSTALL_LOG="/root/.install-${SESSION_ID}.log"
+  export MODE="${METHOD:-default}"
+  _HOST_LOGFILE="${BUILD_LOG}"
+}
+
+truenas_create_lxc_container() {
+  LOGFILE="${TRUENAS_BUILD_LOG}"
+
+  [[ -n "${CT_NAME:-}" ]] || {
+    msg_error "Container name not set"
+    exit 203
+  }
+
+  post_to_api 2>/dev/null || true
+  post_progress_to_api "validation" 2>/dev/null || true
+
+  check_storage_support || {
+    msg_error "No pool is set up for containers (Containers > Configuration in the TrueNAS UI)"
+    exit 1
+  }
+
+  if [[ -z "${CONTAINER_STORAGE:-}" ]]; then
+    select_storage container || {
+      msg_error "No pool selected"
+      exit 213
+    }
+  fi
+  STORAGE_POOL="${CONTAINER_STORAGE}"
+  msg_info "Validating pool '${STORAGE_POOL}'"
+  truenas_get_pools | grep -qxF "$STORAGE_POOL" || {
+    msg_error "Pool '${STORAGE_POOL}' is not available for containers"
+    exit 213
+  }
+  msg_ok "Pool '${STORAGE_POOL}' validated"
+
+  msg_info "Resolving container image"
+  if ! _tn_resolve_image; then
+    msg_error "No image ${TRUENAS_IMAGE_NAME} in the TrueNAS registry"
+    exit 106
+  fi
+  msg_ok "Image ${BL}${TRUENAS_IMAGE_NAME}${CL} (${TRUENAS_IMAGE_VERSION})"
+
+  if truenas_container_exists "${CT_NAME}"; then
+    local alt
+    alt="$(truenas_get_next_name "${CT_NAME}")"
+    msg_warn "Container '${CT_NAME}' already exists - using '${alt}'"
+    CT_NAME="$alt"
+    CTID="$CT_NAME"
+  fi
+
+  local payload
+  payload="$(jq -cn \
+    --arg name "$CT_NAME" --arg pool "$STORAGE_POOL" \
+    --arg img "$TRUENAS_IMAGE_NAME" --arg ver "$TRUENAS_IMAGE_VERSION" \
+    --arg desc "${APP} LXC (community-scripts)" \
+    '{name: $name, pool: $pool, image: {name: $img, version: $ver}, description: $desc, autostart: true}')"
+  [[ "${CT_TYPE:-1}" != "1" ]] && payload="$(jq -c '.idmap = null' <<<"$payload")"
+  if [[ "${ENABLE_MKNOD:-no}" == "yes" || "${ENABLE_MKNOD:-0}" == "1" ]]; then
+    payload="$(jq -c '.capabilities_state = {mknod: true}' <<<"$payload")"
+  fi
+  # 27.0-RC.1 takes no memory limit; later builds do.
+  TRUENAS_NO_MEMORY_LIMIT=0
+  if _tn_create_accepts memory; then
+    payload="$(jq -c --argjson m "${RAM_SIZE}" '.memory = $m' <<<"$payload")"
+  else
+    TRUENAS_NO_MEMORY_LIMIT=1
+  fi
+
+  msg_info "Creating container (the image is downloaded on first use)"
+  log_section "Container Creation: ${CT_NAME}"
+  echo "container.create ${payload}" >>"$LOGFILE"
+
+  local out
+  out="$(mktemp)"
+  if ! midclt call -j container.create "$payload" >"$out" 2>&1; then
+    tr '\r' '\n' <"$out" | grep -av 'Total Progress\|Status:\|^$' >>"$LOGFILE" || true
+    msg_error "Failed to create container ${CT_NAME}: $(tr '\r' '\n' <"$out" | grep -av 'Total Progress\|Status:\|^$' | tail -n 1 | cut -c1-200)"
+    rm -f "$out"
+    exit 1
+  fi
+  rm -f "$out"
+
+  local record
+  record="$(tn_ct_json "$CT_NAME")"
+  CT_DBID="$(jq -r '.id // empty' <<<"$record")"
+  CT_UUID="$(jq -r '.uuid // empty' <<<"$record")"
+  CT_DATASET="$(jq -r '.dataset // empty' <<<"$record")"
+  [[ -n "$CT_DBID" && -n "$CT_UUID" ]] || {
+    msg_error "Container ${CT_NAME} was created but cannot be found"
+    exit 1
+  }
+
+  TRUENAS_CT_CREATED=1
+  TRUENAS_ORPHAN_HANDLED=0
+  TRUENAS_BUILD_OK=0
+  export TRUENAS_CT_CREATED TRUENAS_ORPHAN_HANDLED TRUENAS_BUILD_OK CT_NAME CTID CT_DBID CT_UUID
+  msg_ok "Container ${CT_NAME} created"
+
+  # No NIC of its own means the NAT bridge; anything else is a NIC attached to
+  # the chosen bridge or, for a physical interface, a macvlan on it.
+  local nat
+  nat="$(jq -r '.default_network // empty' <<<"$record")"
+  if [[ -n "${BRG:-}" && ("$BRG" != "$nat" || -n "${MAC:-}") ]]; then
+    local nic
+    nic="$(jq -cn --argjson ct "$CT_DBID" --arg br "$BRG" '{container: $ct, attributes: {dtype: "NIC", type: "VIRTIO", nic_attach: $br}}')"
+    [[ -n "${MAC:-}" ]] && nic="$(jq -c --arg mac "$MAC" '.attributes.mac = $mac' <<<"$nic")"
+    if ! midclt call container.device.create "$nic" >>"$LOGFILE" 2>&1; then
+      msg_error "Could not attach ${CT_NAME} to '${BRG}' (see the log)"
+      return 1
+    fi
+  fi
+  [[ -n "${VLAN_TAG:-}" ]] && msg_warn "VLAN ${VLAN_TAG} is not applied: a TrueNAS container NIC has no VLAN setting, attach it to a VLAN interface instead"
+  [[ -n "${MTU:-}" ]] && msg_warn "MTU ${MTU} is not applied: a TrueNAS container NIC has no MTU setting"
+
+  # The middleware has no size for a container's dataset; a quota on it is the
+  # same limit.
+  if [[ -n "$CT_DATASET" && "${DISK_SIZE:-}" =~ ^[0-9]+$ ]]; then
+    zfs set "refquota=${DISK_SIZE}G" "$CT_DATASET" >>"$LOGFILE" 2>&1 ||
+      msg_warn "Could not limit the disk to ${DISK_SIZE}GB - the container can use the whole pool"
+  fi
+
+  msg_info "Starting container"
+  truenas_ct_start || {
+    msg_error "Container ${CT_NAME} did not start (see the log)"
+    return 1
+  }
+  _tn_wait_exec || {
+    msg_error "Container ${CT_NAME} runs but cannot be entered"
+    return 1
+  }
+  msg_ok "Container started"
+
+  truenas_set_container_hostname
+
+  if [[ -n "${NET:-}" && "${NET}" != "dhcp" ]]; then
+    msg_info "Applying static address ${NET}"
+    if _tn_apply_static_ip; then
+      msg_ok "Static address ${NET} applied"
+    else
+      msg_warn "Could not apply ${NET} in this image - the container keeps its DHCP address"
+    fi
+  fi
+
+  msg_custom "ℹ️" "${YW}" "TrueNAS has no core count for containers: ${CT_NAME} sees every host CPU"
+  [[ "$TRUENAS_NO_MEMORY_LIMIT" == "1" ]] && msg_custom "ℹ️" "${YW}" "This TrueNAS version has no memory limit for containers: ${RAM_SIZE} MiB is not enforced"
+  local unsupported=""
+  [[ "${ENABLE_FUSE:-no}" == "yes" ]] && unsupported+=" FUSE"
+  [[ "${ENABLE_TUN:-no}" == "yes" ]] && unsupported+=" TUN"
+  [[ "${ENABLE_GPU:-no}" == "yes" ]] && unsupported+=" GPU"
+  [[ -n "$unsupported" ]] && msg_warn "Not set up by this backend yet:${unsupported}"
+  return 0
+}
+
+truenas_set_container_hostname() {
+  local hn="${HN:-$CT_NAME}"
+  hn="$(echo "$hn" | tr '[:upper:]' '[:lower:]' | tr -d ' ' | tr '_' '-')"
+  [[ -z "$hn" ]] && return 0
+  truenas-nsexec -T -n "${CT_UUID}" -- sh -c '
+    echo "$1" >/etc/hostname
+    hostname "$1" 2>/dev/null || true
+    if [ -f /etc/hosts ]; then
+      if grep -q "^127\.0\.1\.1" /etc/hosts; then
+        sed -i "s/^127\.0\.1\.1.*/127.0.1.1 $1/" /etc/hosts
+      else
+        echo "127.0.1.1 $1" >>/etc/hosts
+      fi
+    fi
+  ' sh "$hn" >>"$(_tn_logfile)" 2>&1 || msg_warn "Could not set the hostname inside the container"
+}
+
+truenas_set_root_password() {
+  [[ -z "${PW:-}" ]] && return 0
+  local pw_raw="${PW#--password }"
+  [[ -z "$pw_raw" ]] && return 0
+  msg_info "Setting root password"
+  if printf 'root:%s\n' "$pw_raw" | truenas_ct_exec chpasswd &>/dev/null; then
+    msg_ok "Set root password"
+  else
+    msg_warn "Could not set root password"
+  fi
+}
+
+# ------------------------------------------------------------------------------
+# Customize
+# ------------------------------------------------------------------------------
+
+truenas_customize_container() {
+  msg_info "Customizing container"
+  local log
+  log="$(_tn_logfile)"
+
+  if [[ "${var_os:-debian}" == "alpine" ]]; then
+    truenas-nsexec -T -n "${CT_UUID}" -- ash -c "apk add bash newt curl openssh nano mc ncurses jq" >>"$log" 2>&1 || {
+      msg_error "Failed to install base packages in Alpine container"
+      exit 100
+    }
+  elif [[ "${var_os:-debian}" =~ ^(debian|ubuntu|devuan)$ ]]; then
+    local env='export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive;'
+    local tz_val="${timezone:-UTC}"
+    [[ "$tz_val" == Etc/* || -z "$tz_val" ]] && tz_val="UTC"
+    timezone="$tz_val"
+    if truenas-nsexec -T -n "${CT_UUID}" -- test -e "/usr/share/zoneinfo/$tz_val"; then
+      truenas-nsexec -T -n "${CT_UUID}" -- sh -c 'ln -sf "/usr/share/zoneinfo/$1" /etc/localtime && echo "$1" >/etc/timezone' sh "$tz_val" || true
+    fi
+
+    # From cron on: what a Proxmox template ships and these images lack.
+    local pkgs="sudo curl mc gnupg2 jq cron logrotate wget xz-utils bzip2 file less nano whiptail python3 perl lsof cpio"
+    truenas-nsexec -T -n "${CT_UUID}" -- bash -c "${env} apt-get update 2>&1 && apt-get install -y ${pkgs} 2>&1" >>"$log" 2>&1 || {
+      msg_error "apt-get base packages installation failed: $(grep -aE '^(E|Err):' "$log" 2>/dev/null | tail -n 1 | cut -c1-200)"
+      exit 100
+    }
+  else
+    truenas-nsexec -T -n "${CT_UUID}" -- sh -c "command -v curl >/dev/null 2>&1 || (command -v dnf >/dev/null 2>&1 && dnf install -y curl >/dev/null 2>&1) || (command -v zypper >/dev/null 2>&1 && zypper -n install curl >/dev/null 2>&1) || (command -v pacman >/dev/null 2>&1 && pacman -Sy --noconfirm curl >/dev/null 2>&1)" || true
+  fi
+
+  truenas_set_root_password
+  msg_ok "Container customized"
+}
+
+# ------------------------------------------------------------------------------
+# Install
+# ------------------------------------------------------------------------------
+
+_tn_wait_for_detached_install() {
+  local base="$1" pid="" waited=0
+  local poll="${_CS_HANGUP_POLL:-10}" limit="${_CS_HANGUP_TIMEOUT:-21600}"
+  while :; do
+    truenas-nsexec -T -n "${CT_UUID}" -- test -f "${base}.failed" >/dev/null 2>&1 && return 0
+    truenas-nsexec -T -n "${CT_UUID}" -- test -f "${base}.done" >/dev/null 2>&1 && return 0
+    pid="$(truenas-nsexec -T -n "${CT_UUID}" -- cat "${base}.pid" 2>/dev/null | tr -d '[:space:]')" || pid=""
+    if [[ "$pid" =~ ^[0-9]+$ ]] && ! truenas-nsexec -T -n "${CT_UUID}" -- kill -0 "$pid" >/dev/null 2>&1; then
+      return 0
+    fi
+    ((waited >= limit)) && return 0
+    sleep "$poll"
+    waited=$((waited + poll))
+  done
+}
+
+# truenas-nsexec hands over a fixed environment, so everything the install side
+# reads is written into the script, quoted with %q.
+_tn_build_install_env() {
+  local -a env=(
+    DIAGNOSTICS="${DIAGNOSTICS:-no}"
+    RANDOM_UUID="${RANDOM_UUID}"
+    EXECUTION_ID="${EXECUTION_ID}"
+    SESSION_ID="${SESSION_ID}"
+    VERBOSE="${VERBOSE:-no}"
+    STD="$([ "${VERBOSE:-no}" = "yes" ] && echo "" || echo silent)"
+    APP="${APP}"
+    APPLICATION="${APP}"
+    NSAPP="${NSAPP}"
+    app="${NSAPP}"
+    PASSWORD="${PW:-}"
+    CTID="${CT_NAME}"
+    CTTYPE="${CT_TYPE:-1}"
+    PCT_OSTYPE="${var_os:-debian}"
+    PCT_OSVERSION="${var_version:-13}"
+    PCT_DISK_SIZE="${DISK_SIZE}"
+    tz="${timezone:-UTC}"
+    MODE="${METHOD:-default}"
+    ENABLE_FUSE="${ENABLE_FUSE:-no}"
+    ENABLE_TUN="${ENABLE_TUN:-no}"
+    ENABLE_GPU="no"
+    IPV6_METHOD="${IPV6_METHOD:-auto}"
+    SSH_ROOT="${SSH:-no}"
+    CACHER="${APT_CACHER:-}"
+    CACHER_IP="${APT_CACHER_IP:-}"
+    dev_mode="${dev_mode:-}"
+    COMMUNITY_SCRIPTS_URL="${COMMUNITY_SCRIPTS_URL}"
+    COMMUNITY_SCRIPTS_CORE_URL="${COMMUNITY_SCRIPTS_CORE_URL}"
+    INSTALL_LOG="/root/.install-${SESSION_ID}.log"
+    REPO_SOURCE="${REPO_SOURCE:-}"
+    REPO_SLUG="${REPO_SLUG:-}"
+    TELEMETRY_PLATFORM="truenas"
+    TELEMETRY_URL="${TELEMETRY_URL:-}"
+    TELEMETRY_PAYLOAD_VERSION="${TELEMETRY_PAYLOAD_VERSION:-}"
+    CS_ANIMATION_OK="${_tn_tty_out:-0}"
+    CS_STDIN_OK="${_tn_tty_in:-0}"
+  )
+  local v
+  for v in $(compgen -e var_ || true); do env+=("$v=${!v}"); done
+  if [[ -n "${HTTP_PROXY:-}" ]]; then
+    env+=(HTTP_PROXY="$HTTP_PROXY" HTTPS_PROXY="$HTTP_PROXY" http_proxy="$HTTP_PROXY" https_proxy="$HTTP_PROXY"
+      NO_PROXY="${HTTP_NO_PROXY:-}" no_proxy="${HTTP_NO_PROXY:-}")
+  fi
+  echo 'export FUNCTIONS_FILE_PATH=$(cat /tmp/cs-functions)'
+  local kv
+  for kv in "${env[@]}"; do
+    printf 'export %s=%q\n' "${kv%%=*}" "${kv#*=}"
+  done
+}
+
+# bash shows a `read -p` prompt only on a terminal, and there is no pty here.
+_tn_prompt_shim() {
+  cat <<'SHIMEOF'
+read() {
+  local -a _args=()
+  local _prompt="" _flags
+  while (($#)); do
+    if [[ "$1" == -*p && "$1" != --* && $# -ge 2 ]]; then
+      _flags="${1%p}"
+      [[ "$_flags" != "-" ]] && _args+=("$_flags")
+      _prompt="$2"
+      shift 2
+      continue
+    fi
+    _args+=("$1")
+    shift
+  done
+  [[ -n "$_prompt" ]] || {
+    builtin read "${_args[@]}"
+    return
+  }
+  printf '%s' "$_prompt" >&2
+  if [[ "${CS_STDIN_OK:-0}" != "1" ]]; then
+    printf '%s\n' "(no input available - using the default)" >&2
+    return 0
+  fi
+  builtin read "${_args[@]}" || {
+    printf '\n' >&2
+    return 0
+  }
+}
+SHIMEOF
+}
+
+_tn_push_functions_and_run_install() {
+  TRUENAS_LAST_INSTALL_EXIT=0
+  local log
+  log="$(_tn_logfile)"
+  printf '%s\n' "${FUNCTIONS_FILE_PATH}" | _tn_push_text /tmp/cs-functions >>"$log" 2>&1 || {
+    msg_error "Failed to push functions"
+    exit 1
+  }
+
+  _MSG_BLOCKS=()
+  msg_custom "🚀" "${GN}" "Starting application installation"
+  local _install_script _run_env install_exit_code=0
+  local _tn_tty_out=0 _tn_tty_in=0
+  [[ -t 1 ]] && _tn_tty_out=1
+  [[ -t 0 ]] && _tn_tty_in=1
+  _install_script="$(_cs_fetch_text "install/${var_install}.sh")"
+  _run_env="$(_tn_build_install_env)"
+  _run_env+=$'\nsource /dev/stdin <<<"$(cat /tmp/cs-functions)"'
+  _run_env+=$'\n'"$(_tn_prompt_shim)"
+
+  set +Eeuo pipefail
+  trap - ERR
+
+  # The install runs detached from the session that started it and is only
+  # watched from here, so a closed console costs the view, not the install.
+  # Input reaches it through a fifo for as long as there is a console.
+  local _base="/root/.install-${SESSION_ID}"
+  printf '%s\n%s\ntouch %s.done\n' "$_run_env" "$_install_script" "$_base" | _tn_push_text "${_base}.sh" >>"$log" 2>&1
+  printf '%s\n' 'setsid bash "$1".sh <"$1".in >>"$1".out 2>&1 &' 'echo $! >"$1".pid' | _tn_push_text "${_base}.run" >>"$log" 2>&1
+  printf '%s\n' 'tail -n +1 -f "$1".out &' '_tp=$!' \
+    'while [ ! -f "$1".done ] && [ ! -f "$1".failed ]; do sleep 2; done' 'sleep 1' 'kill $_tp 2>/dev/null' |
+    _tn_push_text "${_base}.watch" >>"$log" 2>&1
+  truenas-nsexec -T -n "${CT_UUID}" -- sh -c 'rm -f "$1".in "$1".pid "$1".done "$1".failed "$1".out; mkfifo "$1".in' sh "$_base" >>"$log" 2>&1
+
+  # A writer has to hold the fifo open before the install opens it to read.
+  truenas_ct_exec sh -c 'cat >"$1".in' sh "$_base" &
+  local _feeder=$!
+  truenas-nsexec -T -n "${CT_UUID}" -- bash "${_base}.run" "${_base}" >/dev/null 2>&1
+
+  truenas-nsexec -T -n "${CT_UUID}" -- bash "${_base}.watch" "${_base}" 2>&1 |
+    tee >(sed 's/.*\r//' >>"$log")
+  kill "$_feeder" 2>/dev/null || true
+  wait "$_feeder" 2>/dev/null || true
+
+  _tn_wait_for_detached_install "$_base"
+  set -Eeuo pipefail
+  declare -f error_handler &>/dev/null && trap 'error_handler' ERR || true
+
+  if truenas-nsexec -T -n "${CT_UUID}" -- test -f "${_base}.failed" 2>/dev/null; then
+    install_exit_code="$(truenas-nsexec -T -n "${CT_UUID}" -- cat "${_base}.failed" 2>/dev/null | tr -d '[:space:]')" || true
+    [[ "$install_exit_code" =~ ^[0-9]+$ ]] || install_exit_code=199
+  fi
+
+  # A shell killed mid-run never writes .failed; without .done that is a failure.
+  if [[ "$install_exit_code" -eq 0 ]] && ! truenas-nsexec -T -n "${CT_UUID}" -- test -f "${_base}.done" 2>/dev/null; then
+    msg_error "Install script stopped before it finished - nothing reported it"
+    msg_custom "ℹ️" "${YW}" "Output: truenas-nsexec ${CT_NAME} -- tail -50 /root/.install-${SESSION_ID}.log"
+    install_exit_code=199
+  fi
+  truenas-nsexec -T -n "${CT_UUID}" -- sh -c 'rm -f "$1".sh "$1".run "$1".watch "$1".in "$1".pid "$1".out "$1".done "$1".failed' sh "$_base" >/dev/null 2>&1 || true
+  TRUENAS_LAST_INSTALL_EXIT=$install_exit_code
+}
+
+_tn_build_combined_log() {
+  combined_log="${combined_log:-/tmp/truenas-install-${SESSION_ID}-combined.log}"
+  (umask 077 && : >"$combined_log")
+  {
+    echo "================================================================================"
+    echo "COMBINED INSTALLATION LOG - ${APP:-LXC}"
+    echo "Container: ${CT_NAME}"
+    echo "Session ID: ${SESSION_ID}"
+    echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+    echo "================================================================================"
+    echo ""
+    echo "PHASE 1: CONTAINER CREATION (Host)"
+    echo "================================================================================"
+    cat "${TRUENAS_BUILD_LOG}" 2>/dev/null || true
+    echo ""
+  } >"$combined_log"
+
+  [[ -n "${_TRUENAS_PULL_DIR:-}" ]] || _TRUENAS_PULL_DIR="$(mktemp -d)" || _TRUENAS_PULL_DIR=""
+  local pulled="${_TRUENAS_PULL_DIR:-/nonexistent}/install.log"
+  if _tn_pull_guest_text "/root/.install-${SESSION_ID}.log" "$pulled"; then
+    {
+      echo "================================================================================"
+      echo "PHASE 2: APPLICATION INSTALLATION (Container)"
+      echo "================================================================================"
+      cat "$pulled"
+      echo ""
+    } >>"$combined_log"
+    rm -f "$pulled"
+  fi
+
+  local errinfo="${_TRUENAS_PULL_DIR:-/nonexistent}/.errinfo-${SESSION_ID}"
+  if _tn_pull_guest_text "/root/.install-${SESSION_ID}.log.errinfo" "$errinfo"; then
+    TELEMETRY_ERRINFO="$errinfo"
+    export TELEMETRY_ERRINFO
+  fi
+
+  echo -e "${GN}✔${CL} Installation log: ${BL}${combined_log}${CL}"
+  INSTALL_LOG="$combined_log"
+  export INSTALL_LOG
+}
+
+truenas_run_install_script_with_recovery() {
+  log_section "Application Installation: ${APP}"
+
+  declare -f start_install_timer &>/dev/null && start_install_timer || true
+  post_progress_to_api "installing" 2>/dev/null || true
+  CONTAINER_INSTALLING=true
+  export CONTAINER_INSTALLING
+
+  _tn_push_functions_and_run_install
+  local install_exit_code="${TRUENAS_LAST_INSTALL_EXIT:-1}"
+
+  if [[ "$install_exit_code" -eq 0 ]]; then
+    CONTAINER_INSTALLING=false
+    TRUENAS_BUILD_OK=1
+    export TRUENAS_BUILD_OK
+    return 0
+  fi
+
+  msg_error "Installation failed in container ${CT_NAME} (exit code: ${install_exit_code})"
+  _tn_build_combined_log
+  post_update_to_api "failed" "$install_exit_code" 2>/dev/null || true
+  TRUENAS_ORPHAN_HANDLED=1
+  export TRUENAS_ORPHAN_HANDLED
+
+  if [[ "${DEV_MODE_KEEP:-false}" == "true" ]]; then
+    msg_dev "Keep mode active - container ${CT_NAME} preserved"
+    CONTAINER_INSTALLING=false
+    return 0
+  fi
+
+  local explanation=""
+  declare -f explain_exit_code >/dev/null 2>&1 && explanation="$(explain_exit_code "$install_exit_code")"
+  echo ""
+  [[ -n "$explanation" ]] && echo -e "${TAB}${RD}Error: ${explanation}${CL}" && echo ""
+  echo -e "${YW}What would you like to do?${CL}"
+  echo ""
+  echo -e "  ${GN}1)${CL} Remove container and exit"
+  echo -e "  ${GN}2)${CL} Keep container for debugging"
+  echo -e "  ${GN}3)${CL} Retry with verbose mode (full rebuild)"
+  echo ""
+  echo -en "${YW}Select option [1-3] (default: 1, auto-remove in 60s): ${CL}"
+  local response="" read_rc=0
+  read -t 60 -r response </dev/tty || read_rc=$?
+  if [[ $read_rc -eq 0 ]]; then
+    case "${response:-1}" in
+    2)
+      echo -e "\n${TAB}${YW}Container ${CT_NAME} kept for debugging${CL}"
+      echo -e "${TAB}${INFO} Access: ${GN}truenas-nsexec ${CT_NAME}${CL}"
+      ;;
+    3)
+      truenas_delete_container "${CT_NAME}"
+      CT_NAME="$(get_valid_container_id "$CT_NAME")"
+      CTID="$CT_NAME"
+      export CT_NAME CTID VERBOSE=yes var_verbose=yes
+      declare -f telemetry_new_attempt &>/dev/null && telemetry_new_attempt
+      build_container
+      return $?
+      ;;
+    *)
+      truenas_delete_container "${CT_NAME}"
+      ;;
+    esac
+  elif [[ $read_rc -gt 128 ]]; then
+    echo ""
+    truenas_delete_container "${CT_NAME}"
+  else
+    echo ""
+    msg_error "Could not read your selection - keeping container ${CT_NAME}"
+  fi
+  exit "$install_exit_code"
+}
+
+truenas_build_container() {
+  _tn_sync_from_pve_settings
+  _tn_prepare_install_exports
+
+  validate_storage_space "${CONTAINER_STORAGE:-}" "${DISK_SIZE}" || msg_warn "Pool '${CONTAINER_STORAGE:-}' has less than ${DISK_SIZE}GB free"
+
+  truenas_create_lxc_container
+  post_progress_to_api "configuring" 2>/dev/null || true
+
+  truenas_wait_for_network
+  truenas_customize_container
+  install_ssh_keys_into_ct
+  truenas_run_install_script_with_recovery
+}
+
+create_lxc_container() { truenas_create_lxc_container; }
