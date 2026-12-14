@@ -51,5 +51,9 @@ check "a FQDN longer than a CN allows still gets a certificate" "825" "$(days_le
 check "with the full name in its SAN" 1 "$(openssl x509 -noout -ext subjectAltName -in "$crt" 2>/dev/null | grep -c 'runnervmccnms.3w315rw44o5elhmmntizv1xeth.bx.internal.cloudapp.net')"
 unset -f hostname
 
+# An Alpine install loads lib/alpine.func alone, so the helper lives there too.
+helper_sum() { awk '/^create_self_signed_cert\(\) \{/,/^}/' "$CORE_DIR/lib/$1.func" | cksum; }
+check "lib/alpine.func carries the same helper" "$(helper_sum system)" "$(helper_sum alpine)"
+
 echo "${passed} passed, ${failed} failed"
 [[ "$failed" -eq 0 ]]
