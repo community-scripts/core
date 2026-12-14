@@ -183,6 +183,8 @@ eval "$(declare -f base_settings | sed '1s/base_settings/_pve_base_settings/')"
 base_settings() {
   [[ -n "${NSAPP:-}" ]] || return 0
   [[ -z "${var_brg:-}" ]] && var_brg="$(truenas_pick_default_network)"
+  # A script with an OS menu only asks on Proxmox VE.
+  var_os="${var_os:-debian}"
   _pve_base_settings "$@"
 }
 
