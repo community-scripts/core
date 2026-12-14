@@ -900,3 +900,49 @@ setup_composer() {
   ensure_usr_local_bin_persist
   msg_ok "Composer ready: $(composer --version 2>/dev/null)"
 }
+
+# Same helper as in lib/system.func, which an Alpine install never loads.
+# tests/self-signed-cert.sh fails when the two copies differ.
+create_self_signed_cert() {
+  local APP_NAME="${1:-${APPLICATION}}"
+  local EXTRA_SAN="${2:-}"
+  # RHEL-family minimal images ship no hostname binary, which left CN and SAN empty.
+  local HOSTNAME IP
+  HOSTNAME="$(hostname -f 2>/dev/null || uname -n)"
+  IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [[ -n "$IP" ]] || IP="$(ip -4 route get 1 2>/dev/null | sed -n 's/.* src \([0-9.]\+\).*/\1/p' | head -1)"
+  local APP_NAME_LC=$(echo "${APP_NAME,,}" | tr -d ' ')
+  local CERT_DIR="/etc/ssl/${APP_NAME_LC}"
+  local CERT_KEY="${CERT_DIR}/${APP_NAME_LC}.key"
+  local CERT_CRT="${CERT_DIR}/${APP_NAME_LC}.crt"
+
+  if [[ -f "$CERT_CRT" && -f "$CERT_KEY" ]]; then
+    if ! command -v openssl >/dev/null 2>&1 || openssl x509 -checkend 2592000 -noout -in "$CERT_CRT" >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+
+  # Use ensure_dependencies for cleaner handling
+  ensure_dependencies openssl || {
+    msg_error "Failed to install OpenSSL"
+    return 100
+  }
+
+  local san="DNS:${HOSTNAME},DNS:localhost,IP:127.0.0.1" cn="${HOSTNAME%%.*}"
+  [[ -n "$IP" ]] && san="${san},IP:${IP}"
+  [[ -n "$EXTRA_SAN" ]] && san="${san},${EXTRA_SAN}"
+
+  mkdir -p "$CERT_DIR"
+  # 825 days is the most macOS and iOS accept, even for a certificate the user trusts.
+  $STD openssl req -new -newkey rsa:2048 -days 825 -nodes -x509 \
+    -subj "/CN=${cn:0:64}" \
+    -addext "subjectAltName=${san}" \
+    -keyout "$CERT_KEY" \
+    -out "$CERT_CRT" || {
+    msg_error "Failed to create self-signed certificate"
+    return 150
+  }
+
+  chmod 600 "$CERT_KEY"
+  chmod 644 "$CERT_CRT"
+}
