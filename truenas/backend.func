@@ -538,7 +538,9 @@ truenas_customize_container() {
 
     # From cron on: what a Proxmox template ships and these images lack.
     local pkgs="sudo curl mc gnupg2 jq cron logrotate wget xz-utils bzip2 file less nano whiptail python3 perl lsof cpio"
-    truenas-nsexec -T -n "${CT_UUID}" -- bash -c "${env} apt-get update 2>&1 && apt-get install -y ${pkgs} 2>&1" >>"$log" 2>&1 || {
+    # dpkg syncs every file it unpacks, which took 79 of this step's 120 seconds
+    # on a ZFS pool. A container that loses power here is thrown away anyway.
+    truenas-nsexec -T -n "${CT_UUID}" -- bash -c "${env} apt-get update 2>&1 && apt-get install -y -o Dpkg::Options::=--force-unsafe-io ${pkgs} 2>&1" >>"$log" 2>&1 || {
       msg_error "apt-get base packages installation failed: $(grep -aE '^(E|Err):' "$log" 2>/dev/null | tail -n 1 | cut -c1-200)"
       exit 100
     }
