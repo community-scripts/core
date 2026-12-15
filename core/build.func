@@ -380,10 +380,23 @@ container | incus-container)
   ;;
 esac
 
+# Last, so the question comes before a script's own first dialog. An update
+# inside a container only prints the note.
+_cs_check_source() {
+  _cs_source_func "host/source-origin.func"
+  declare -f cs_confirm_source >/dev/null 2>&1 || return 0
+  case "$(detect_lxc_platform)" in
+  container | incus-container) cs_confirm_source note ;;
+  *) cs_confirm_source ;;
+  esac
+}
+
 if is_incus_lxc_backend; then
   _cs_source_func "incus/build.func"
+  _cs_check_source
   return 0
 fi
 
 _cs_source_func "ui/build-ui.func"
 _cs_source_func "pve/backend.func"
+_cs_check_source

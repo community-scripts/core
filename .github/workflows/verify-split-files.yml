@@ -106,6 +106,7 @@ on:
       - "tests/curl-download-reason.sh"
       - "tests/forge-deb-services.sh"
       - "tests/self-signed-cert.sh"
+      - "tests/unofficial-source.sh"
       - "tests/cs-clear.sh"
       - "tests/forge-appversion-scope.sh"
       - "tests/forge-singlefile-compressed.sh"
@@ -213,6 +214,7 @@ on:
       - "tests/curl-download-reason.sh"
       - "tests/forge-deb-services.sh"
       - "tests/self-signed-cert.sh"
+      - "tests/unofficial-source.sh"
       - "tests/cs-clear.sh"
       - "tests/forge-appversion-scope.sh"
       - "tests/forge-singlefile-compressed.sh"
@@ -285,6 +287,9 @@ jobs:
 
       - name: A held package lists lock is waited for, not taken for a bad mirror
         run: bash tests/apt-lists-lock.sh
+
+      - name: Unofficial source notice tests
+        run: bash tests/unofficial-source.sh
 
       - name: sudo environment tests
         run: bash tests/sudo-env.sh
