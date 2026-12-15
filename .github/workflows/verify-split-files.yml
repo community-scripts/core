@@ -84,6 +84,7 @@ on:
       - "tests/release-stamp-pending.sh"
       - "tests/forge-legacy-version-file.sh"
       - "tests/pct-start-reason.sh"
+      - "tests/msg-menu.sh"
       - "tests/vm-silent.sh"
       - "tests/header-unwritable-cache.sh"
       - "tests/vm-cleanup-own-vm.sh"
@@ -192,6 +193,7 @@ on:
       - "tests/release-stamp-pending.sh"
       - "tests/forge-legacy-version-file.sh"
       - "tests/pct-start-reason.sh"
+      - "tests/msg-menu.sh"
       - "tests/vm-silent.sh"
       - "tests/header-unwritable-cache.sh"
       - "tests/vm-cleanup-own-vm.sh"
@@ -278,6 +280,9 @@ jobs:
 
       - name: Install script fetch tests
         run: bash tests/install-script-fetch.sh
+
+      - name: Script menu tests
+        run: bash tests/msg-menu.sh
 
       - name: Java memory drop-in tests
         run: bash tests/java-memory.sh
