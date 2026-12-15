@@ -686,66 +686,78 @@ configure_ssh_settings() {
 # ------------------------------------------------------------------------------
 # msg_menu()
 #
-# - Displays a numbered menu for update_script() functions
-# - In silent mode (PHS_SILENT=1): auto-selects the default option
-# - In interactive mode: shows menu via read with 10s timeout + default fallback
 # - Usage: CHOICE=$(msg_menu "Title" "tag1" "Description 1" "tag2" "Desc 2" ...)
-# - The first item is always the default
-# - Returns the selected tag to stdout
-# - If no valid selection or timeout, returns the default (first) tag
+# - Prints the selected tag; the first item is the default
+# - Dialog where whiptail is there, else a numbered list with a 10s timeout
+# - Unattended runs take the default without asking
+# - Cancel ends the script, see _cs_menu_cancelled
 # ------------------------------------------------------------------------------
 msg_menu() {
   local title="$1"
   shift
 
-  # Parse items into parallel arrays: tags[] and descriptions[]
-  local -a tags=()
-  local -a descs=()
+  local -a tags=() descs=() keys=() items=()
   while [[ $# -ge 2 ]]; do
     tags+=("$1")
     descs+=("$2")
     shift 2
   done
+  local default_tag="${tags[0]}" count=${#tags[@]} i numeric=1
 
-  local default_tag="${tags[0]}"
-  local count=${#tags[@]}
-
-  # Silent mode: return default immediately
-  if [[ -n "${PHS_SILENT+x}" ]] && [[ "${PHS_SILENT}" == "1" ]]; then
+  # stdin from the terminal: only the run's mode decides, not a piped script.
+  if [[ "${PHS_SILENT:-0}" == "1" ]] || ! { : </dev/tty; } 2>/dev/null || is_unattended </dev/tty; then
     echo "$default_tag"
     return 0
   fi
 
-  # Display menu to /dev/tty so it doesn't get captured by command substitution
-  {
-    echo ""
-    msg_custom "📋" "${BL}" "${title}"
-    echo ""
-    for i in "${!tags[@]}"; do
-      local marker="  "
-      [[ $i -eq 0 ]] && marker="* "
-      printf "${TAB3}${marker}%s) %s\n" "${tags[$i]}" "${descs[$i]}"
-    done
-    echo ""
-  } >/dev/tty
+  # Tags that are numbers already keep them, the rest is numbered 1..n.
+  for i in "${tags[@]}"; do [[ "$i" =~ ^[0-9]+$ ]] || numeric=0; done
+  local width=58 height=$((count + 8)) rows=0 cols=0
+  for i in "${!tags[@]}"; do
+    ((numeric)) && keys+=("${tags[$i]}") || keys+=("$((i + 1))")
+    items+=("${keys[$i]}" "${descs[$i]}")
+    ((${#descs[$i]} + 16 > width)) && width=$((${#descs[$i]} + 16))
+  done
+  read -r rows cols < <(stty size </dev/tty 2>/dev/null) || true
 
-  local selection=""
-  read -r -t 10 -p "${TAB3}Select [default=${default_tag}, timeout 10s]: " selection </dev/tty >/dev/tty || true
-
-  # Validate selection
-  if [[ -n "$selection" ]]; then
-    for tag in "${tags[@]}"; do
-      if [[ "$selection" == "$tag" ]]; then
-        echo "$selection"
-        return 0
-      fi
-    done
-    msg_warn "Invalid selection '${selection}' - using default: ${default_tag}"
+  local selection="" rc=0
+  if command -v whiptail >/dev/null 2>&1 && [[ "${TERM:-dumb}" != "dumb" ]] &&
+    ((${rows:-0} >= height && ${cols:-0} >= 58)); then
+    ((width > cols)) && width=$cols
+    selection=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "${APP:-Community Scripts}" \
+      --menu "${title}" "$height" "$width" "$count" "${items[@]}" 3>&1 1>/dev/tty 2>&3 </dev/tty) || rc=$?
+    if ((rc != 0)); then
+      kill -USR1 $$
+      return 0
+    fi
+  else
+    {
+      echo -e "\n${TAB3}${BL}${title}${CL}\n"
+      for i in "${!keys[@]}"; do
+        printf "${TAB3}  ${GN}%s)${CL} %s\n" "${keys[$i]}" "${descs[$i]}"
+      done
+      echo ""
+    } >/dev/tty
+    read -r -t 10 -p "${TAB3}Select (Enter or 10s = ${keys[0]}): " selection </dev/tty 2>/dev/tty || echo "" >/dev/tty
   fi
 
+  for i in "${!tags[@]}"; do
+    if [[ "$selection" == "${keys[$i]}" || "$selection" == "${tags[$i]}" ]]; then
+      echo "${tags[$i]}"
+      return 0
+    fi
+  done
+  [[ -n "$selection" ]] && msg_warn "Invalid selection '${selection}' - using default: ${descs[0]}" >/dev/tty
   echo "$default_tag"
-  return 0
 }
+
+# msg_menu runs inside $(...), where exit only leaves the subshell. It signals
+# the script instead, which then ends here as a plain cancel.
+_cs_menu_cancelled() {
+  _CS_UPDATE_CLEANUP=0
+  exit_script
+}
+trap _cs_menu_cancelled USR1
 
 run_addon_updates() {
   shopt -s nullglob
