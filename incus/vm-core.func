@@ -51,6 +51,7 @@ _incus_vm_source "incus/core.func"
 load_incus_functions
 incus_install_compat_aliases
 incus_catch_errors
+vm_confirm_source
 
 load_incus_vm_functions() {
   [[ -n "${__INCUS_VM_FUNCTIONS_LOADED:-}" ]] && return

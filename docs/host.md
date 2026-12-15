@@ -19,6 +19,11 @@ Incus. Only what happens with the value afterwards does. `pve/vm-core.func` and
 
 ## [`source-origin.func`](../host/source-origin.func)
 
+`cs_confirm_source` asks before scripts from outside community-scripts run on a
+host; inside a container and on unattended runs it only prints a note. It goes
+by `COMMUNITY_SCRIPTS_URL`, so a copy that keeps our URL or brings its own
+engine is not noticed. `COMMUNITY_SCRIPTS_ALLOW_UNOFFICIAL=1` skips it.
+
 `cs_git_remote_to_raw_base` and `cs_detect_origin_from_git`: turn a checkout's
 own git remote and branch into a raw content base, so working in a fork or on a
 branch picks itself up without any configuration. Loaded by

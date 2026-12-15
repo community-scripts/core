@@ -60,6 +60,8 @@ else
     wget -qO- "${_vm_common_base}/vm/common.func")
 fi
 
+vm_confirm_source
+
 SPINNER_PID=""
 SPINNER_ACTIVE=0
 SPINNER_MSG=""

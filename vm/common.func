@@ -435,3 +435,22 @@ vm_finish() {
   echo
   msg_ok "${1:-Completed successfully!}\n"
 }
+
+# vm_confirm_source - ask before running VM scripts from a foreign repository.
+# The helper is only fetched when the base is not plainly ours.
+vm_confirm_source() {
+  local rel="host/source-origin.func" base="${COMMUNITY_SCRIPTS_CORE_URL:-https://raw.githubusercontent.com/community-scripts/core/main}"
+  case "${COMMUNITY_SCRIPTS_URL:-}" in
+  *"/../"*) ;;
+  "" | https://raw.githubusercontent.com/community-scripts/*) return 0 ;;
+  esac
+  if [[ -n "${COMMUNITY_SCRIPTS_CORE_DIR:-}" && -f "${COMMUNITY_SCRIPTS_CORE_DIR}/${rel}" ]]; then
+    # shellcheck disable=SC1090
+    source "${COMMUNITY_SCRIPTS_CORE_DIR}/${rel}"
+  else
+    # shellcheck disable=SC1090
+    source <(curl -fsSL "${_CS_CURL_RETRY[@]}" "${base}/${rel}" 2>/dev/null || wget -qO- "${base}/${rel}")
+  fi
+  declare -f cs_confirm_source >/dev/null 2>&1 || return 0
+  cs_confirm_source
+}

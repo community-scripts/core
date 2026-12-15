@@ -57,3 +57,77 @@ cs_detect_origin_from_git() {
   echo "$url"
   return 0
 }
+
+# cs_is_official_source <url> - 0 when the scripts base belongs to community-scripts
+cs_is_official_source() {
+  local url="${1,,}"
+  [[ "$url" != *"/../"* && "$url" != *"/.." ]] || return 1
+  case "$url" in
+  https://raw.githubusercontent.com/community-scripts/* | \
+    https://github.com/community-scripts/* | \
+    https://git.community-scripts.org/community-scripts/* | \
+    https://cdn.jsdelivr.net/gh/community-scripts/*) return 0 ;;
+  esac
+  return 1
+}
+
+# The scripts base as shown to the user: owner/repo on GitHub, else the URL
+# without credentials or query.
+cs_source_label() {
+  local url="${1%%[?#]*}"
+  if [[ "$url" =~ ^https://raw\.githubusercontent\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)(/|$) ]]; then
+    echo "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+    return 0
+  fi
+  [[ "$url" =~ ^([a-zA-Z]+://)[^/]*@(.*)$ ]] && url="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  url="${url//[^[:print:]]/}"
+  echo "${url:0:100}"
+}
+
+_cs_can_ask_source() {
+  [[ -t 0 && -t 1 ]] || return 1
+  [[ "${VM_UNATTENDED:-0}" != "1" && "${PHS_SILENT:-0}" != "1" ]] || return 1
+  ! declare -f is_unattended >/dev/null 2>&1 || ! is_unattended
+}
+
+# cs_confirm_source [note] - say so when the scripts are not ours, and ask
+# before going on. With "note", or with nobody to ask, it only prints.
+#
+# A courtesy to people running a fork, not a security boundary: a copy that
+# keeps our URL, or brings its own engine, is not noticed.
+cs_confirm_source() {
+  local url="${COMMUNITY_SCRIPTS_URL:-}" label text answer=""
+  [[ -n "$url" && "${COMMUNITY_SCRIPTS_ALLOW_UNOFFICIAL:-0}" != "1" ]] || return 0
+  cs_is_official_source "$url" && return 0
+  label="$(cs_source_label "$url")"
+
+  if [[ "${1:-}" == "note" ]] || ! _cs_can_ask_source; then
+    printf '\n  ⚠️  Not an official community-scripts repository: %s\n      Review the source code if this is not your own fork.\n\n' "$label"
+    return 0
+  fi
+
+  text="This script does not come from an official community-scripts repository.
+
+Source: ${label}
+
+If this is your own fork, you can safely continue.
+
+If you got this command from someone else, review the source code first: it runs as root on your host. We do not maintain or support it.
+
+Official scripts: https://community-scripts.org"
+
+  # stderr may be /dev/null here: a local checkout sources the engine that way.
+  if command -v whiptail >/dev/null 2>&1 && [[ "${TERM:-dumb}" != "dumb" ]]; then
+    whiptail --backtitle "Community Scripts" --title "UNOFFICIAL SOURCE" --defaultno \
+      --yes-button "Continue" --no-button "Cancel" --yesno "$text" 19 74 2>/dev/tty && answer="yes"
+  else
+    printf '\n%s\n\nContinue? [y/N] ' "$text"
+    read -r answer || answer=""
+  fi
+  if [[ "${answer,,}" =~ ^(y|yes)$ ]]; then
+    export COMMUNITY_SCRIPTS_ALLOW_UNOFFICIAL=1 # a child run does not ask again
+    return 0
+  fi
+  printf '\n  Cancelled, nothing was changed.\n\n'
+  exit 0
+}

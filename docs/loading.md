@@ -43,6 +43,7 @@ location is deliberate — conflating the two is what used to break local
 | `COMMUNITY_SCRIPTS_URL` | scripts | Raw base for the scripts |
 | `COMMUNITY_SCRIPTS_DIR` | engine | Back-compat alias for `…_CORE_DIR` |
 | `COMMUNITY_SCRIPTS_NO_PREFETCH` | — | Set to `1` to disable the prefetch |
+| `COMMUNITY_SCRIPTS_ALLOW_UNOFFICIAL` | — | Set to `1` to skip the question asked when the scripts base is not a community-scripts repository |
 | `LXC_PLATFORM` | — | Force `pve`, `incus`, `incus-container` or `container` (debugging) |
 
 ## The prefetch
