@@ -62,8 +62,8 @@ These run inside the app script, after it has been pulled — so they also cover
 the case where someone runs the `ct/` one-liner by hand instead of `update`.
 
 **`runtime_script_status_guard`** ([`ui/menu.func`](../ui/menu.func)) asks
-PocketBase directly for `is_deleted`, `is_disabled`, `pinned_version` and
-`pin_reason`. A deleted script stops. A disabled one stops unless
+the website (`/api/script-status?slug=<slug>`) for `is_deleted`, `is_disabled`
+and `pin_reason`. A deleted script stops. A disabled one stops unless
 `var_ignore_disable` is set. The check has a 2 s connect and 3 s total timeout,
 and warns rather than blocking when it cannot reach the API.
 

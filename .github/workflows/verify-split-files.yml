@@ -116,6 +116,7 @@ on:
       - "tests/alpine-clean-install.sh"
       - "tests/app-vars-files.sh"
       - "tests/disabled-script-stops.sh"
+      - "tests/script-status-guard.sh"
       - ".github/workflows/verify-split-files.yml"
   push:
     branches: [main]
@@ -223,6 +224,7 @@ on:
       - "tests/alpine-clean-install.sh"
       - "tests/app-vars-files.sh"
       - "tests/disabled-script-stops.sh"
+      - "tests/script-status-guard.sh"
       - ".github/workflows/verify-split-files.yml"
   workflow_dispatch:
 
@@ -288,6 +290,9 @@ jobs:
 
       - name: sudo environment tests
         run: bash tests/sudo-env.sh
+
+      - name: Script status check tests
+        run: bash tests/script-status-guard.sh
 
       - name: Broken template tests
         run: bash tests/template-broken.sh
