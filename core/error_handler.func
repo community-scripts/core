@@ -745,6 +745,12 @@ on_exit() {
     echo "[INFO] $(date '+%Y-%m-%d %H:%M:%S') on_exit with code ${exit_code} (pid $$)" || true
   fi
 
+  # A tool or add-on that called init_tool_telemetry before catch_errors lost
+  # its EXIT trap to this one, and with it every report.
+  if [[ -n "${TELEMETRY_TOOL_TYPE:-}" ]] && declare -f _telemetry_report_exit >/dev/null 2>&1; then
+    _telemetry_report_exit "$exit_code" "" 2>/dev/null || true
+  fi
+
   # Before anything else: the timings are only useful if they survive a failure.
   declare -f dev_mode_timing_summary >/dev/null 2>&1 && dev_mode_timing_summary
 
