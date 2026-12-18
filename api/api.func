@@ -19,7 +19,7 @@
 #   telemetry.func  payload and senders
 # ==============================================================================
 
-TELEMETRY_URL="${TELEMETRY_URL:-https://telemetry.community-scripts.org/telemetry}"
+TELEMETRY_URL="${TELEMETRY_URL:-https://api.community-scripts.org/telemetry}"
 TELEMETRY_TIMEOUT=5
 STATUS_TIMEOUT=10
 

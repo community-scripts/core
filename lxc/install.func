@@ -439,7 +439,7 @@ post_progress_to_api() {
   local progress_status="${1:-configuring}"
 
   # The only telemetry a container sends; terminal statuses come from the host.
-  curl -fsS -m 5 -X POST "${TELEMETRY_URL:-https://telemetry.community-scripts.org/telemetry}" \
+  curl -fsS -m 5 -X POST "${TELEMETRY_URL:-https://api.community-scripts.org/telemetry}" \
     -H "Content-Type: application/json" \
     -A "community-scripts-core/${TELEMETRY_PAYLOAD_VERSION:-3}" \
     -d "{\"payload_version\":${TELEMETRY_PAYLOAD_VERSION:-3},\"random_id\":\"${RANDOM_UUID}\",\"execution_id\":\"${EXECUTION_ID:-${RANDOM_UUID}}\",\"type\":\"lxc\",\"nsapp\":\"${app:-unknown}\",\"status\":\"${progress_status}\",\"platform\":\"${TELEMETRY_PLATFORM:-}\",\"repo_source\":\"${REPO_SOURCE:-}\",\"repo_slug\":\"${REPO_SLUG:-}\"}" &>/dev/null || true
