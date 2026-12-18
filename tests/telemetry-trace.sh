@@ -36,7 +36,7 @@ reset() {
   : >"$LOG"
   rm -f "$SENT" "$TEST_DIR"/*.errinfo
   unset TELEMETRY_ERRINFO FAILED_COMMAND FAILED_LINE FAILED_FUNCTION CS_STEP CS_STEP_DONE CS_ERROR_MSG ERROR_CATEGORY_OVERRIDE
-  unset TM_ERR_CODE TM_ERR_EXPLANATION
+  unset TM_ERR_CODE TM_ERR_EXPLANATION _TM_TOOL_REPORTED
   POST_TO_API_DONE=true POST_UPDATE_DONE=false
 }
 _tm_send() {
@@ -203,6 +203,35 @@ excluded=\$(whiptail "\$1" | tr -d '"')
 EOF
 bash "$TEST_DIR/tool.sh" 255
 expect "the trap sees the dialog errexit stopped at" aborted "$(json_field "$SENT" status)"
+
+addon_run() {
+  local order="$1" body="$2"
+  rm -f "$SENT" "$TEST_DIR/count"
+  cat >"$TEST_DIR/addon.sh" <<EOF
+for part in exitcodes errorlog sysinfo telemetry; do source "$CORE_DIR/api/\${part}.func"; done
+source "$CORE_DIR/core/error_handler.func"
+REPO_SOURCE=ProxmoxVE TELEMETRY_PAYLOAD_VERSION=3 TELEMETRY_TIMEOUT=5 TELEMETRY_CONTEXT=host
+telemetry_collect_sysinfo() { :; }
+_tm_send() { printf '%s' "\$1" >"$SENT"; echo x >>"$TEST_DIR/count"; }
+$order
+DIAGNOSTICS=yes
+$body
+EOF
+  bash "$TEST_DIR/addon.sh" >/dev/null 2>&1
+}
+first=$'init_tool_telemetry demo-addon addon\ncatch_errors'
+last=$'catch_errors\ninit_tool_telemetry demo-addon addon'
+addon_run "$first" 'true'
+expect "an add-on that arms catch_errors after its telemetry still reports" success "$(json_field "$SENT" status)"
+expect "under its own name" demo-addon "$(json_field "$SENT" nsapp)"
+expect "once" 1 "$(wc -l <"$TEST_DIR/count" | tr -d ' ')"
+addon_run "$first" 'false'
+expect "its failure is reported" failed "$(json_field "$SENT" status)"
+expect "with the exit code" 1 "$(json_field "$SENT" exit_code)"
+addon_run "$first" 'exit 130'
+expect "an interrupt is an abort" aborted "$(json_field "$SENT" status)"
+addon_run "$last" 'true'
+expect "the other order reports once too" 1 "$(wc -l <"$TEST_DIR/count" | tr -d ' ')"
 
 printf '%s passed, %s failed\n' "$passed" "$failed"
 ((failed == 0))
