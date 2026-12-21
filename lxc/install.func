@@ -1199,6 +1199,14 @@ setting_up_container() {
     echo "$_tz" >/etc/timezone 2>/dev/null || true
   fi
 
+  # With the mknod feature an unprivileged container can create /dev/null for
+  # PrivateDevices= but not open it, so php-fpm and every other unit that sets
+  # it fail to start ("open(/dev/null): Permission denied").
+  if [[ "${ENABLE_MKNOD:-0}" == "1" && "${CTTYPE:-1}" == "1" && -d /etc/systemd/system ]]; then
+    mkdir -p /etc/systemd/system/service.d
+    printf '[Service]\nPrivateDevices=false\n' >/etc/systemd/system/service.d/10-mknod-private-devices.conf
+  fi
+
   # Wait for network
   local i
   for ((i = RETRY_NUM; i > 0; i--)); do

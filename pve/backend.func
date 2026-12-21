@@ -847,6 +847,7 @@ build_container() {
   export CTTYPE="$CT_TYPE"
   export ENABLE_FUSE="$ENABLE_FUSE"
   export ENABLE_TUN="$ENABLE_TUN"
+  export ENABLE_MKNOD="${ENABLE_MKNOD:-0}"
   export PCT_OSTYPE="$var_os"
   export PCT_OSVERSION="$var_version"
   export PCT_ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)"
