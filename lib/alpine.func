@@ -897,6 +897,7 @@ setup_composer() {
     return 1
   }
   rm -f /tmp/composer-setup.php
+  COMPOSER_ALLOW_SUPERUSER=1 "$COMPOSER_BIN" config --global audit.block-insecure false >/dev/null 2>&1 || true
   ensure_usr_local_bin_persist
   msg_ok "Composer ready: $(composer --version 2>/dev/null)"
 }
