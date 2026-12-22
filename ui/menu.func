@@ -266,6 +266,8 @@ install_script() {
 
   # --- Support CLI argument as direct preset (default, advanced, …) ---
   CHOICE="${mode:-${1:-}}"
+  # The first of several (var_count) already chose, by way of Settings perhaps.
+  [[ "${_CS_COUNT_INDEX:-1}" -gt 1 ]] && CHOICE="${mode:-default}"
 
   # If no CLI argument → show whiptail menu
   # Build menu dynamically based on available options
@@ -374,6 +376,10 @@ install_script() {
       ;;
     esac
   done
+
+  if [[ -n "${_CS_COUNT_INDEX:-}" ]]; then
+    cs_count_mode "${METHOD:-}"
+  fi
 
   if [[ -n "$defaults_target" ]]; then
     ensure_storage_selection_for_vars_file "$defaults_target"

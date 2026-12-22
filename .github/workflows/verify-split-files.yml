@@ -25,6 +25,7 @@ on:
       - "tests/vm-iso-storage.sh"
       - "tests/vm-consoles.sh"
       - "tests/vm-helpers.sh"
+      - "tests/var-count.sh"
       - "tests/vm-host-limits.sh"
       - "tests/mongodb-upgrade.sh"
       - "tests/uv-required-version.sh"
@@ -136,6 +137,7 @@ on:
       - "tests/vm-iso-storage.sh"
       - "tests/vm-consoles.sh"
       - "tests/vm-helpers.sh"
+      - "tests/var-count.sh"
       - "tests/vm-host-limits.sh"
       - "tests/mongodb-upgrade.sh"
       - "tests/uv-required-version.sh"
@@ -592,6 +594,9 @@ jobs:
             fail=1
           done
           exit $fail
+
+      - name: Several instances per run (var_count) tests
+        run: bash tests/var-count.sh
 
       - name: Update mode prompt tests
         run: bash tests/update-mode-prompt.sh

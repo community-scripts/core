@@ -12,6 +12,20 @@ _CS_CURL_RETRY=(--retry 3 --retry-delay 1 --retry-connrefused --connect-timeout 
 
 COMMUNITY_SCRIPTS_URL="${COMMUNITY_SCRIPTS_URL:-https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main}"
 
+# var_count: runs the script once per VM. Only fetched when asked for.
+if [[ -n "${var_count:-}${_CS_COUNT_INDEX:-}" ]]; then
+  if [[ -n "${COMMUNITY_SCRIPTS_CORE_DIR:-}" && -f "${COMMUNITY_SCRIPTS_CORE_DIR}/host/count.func" ]]; then
+    # shellcheck disable=SC1091
+    source "${COMMUNITY_SCRIPTS_CORE_DIR}/host/count.func"
+  else
+    _vm_count_base="${COMMUNITY_SCRIPTS_CORE_URL:-https://raw.githubusercontent.com/community-scripts/core/main}"
+    # shellcheck disable=SC1090
+    source <(curl -fsSL "${_CS_CURL_RETRY[@]}" "${_vm_count_base}/host/count.func" 2>/dev/null ||
+      wget -qO- "${_vm_count_base}/host/count.func")
+  fi
+  cs_count_run "$@"
+fi
+
 if command -v pveversion &>/dev/null; then
   :
 elif command -v incus &>/dev/null && incus info &>/dev/null 2>&1; then
@@ -809,6 +823,9 @@ cleanup() {
     qm set "$VMID" --protection 1 >/dev/null 2>&1 ||
       msg_warn "Could not switch on protection for VM ${VMID}"
   fi
+  if [[ $exit_code -eq 0 && -n "${_CS_COUNT_INDEX:-}" && -n "${VMID:-}" && -f "/etc/pve/qemu-server/${VMID}.conf" ]]; then
+    cs_count_created "$VMID" "${HN:-}"
+  fi
   # The final status nobody sent yet; post_update_to_api drops it when the run never reached post_to_api_vm.
   if [[ "${POST_UPDATE_DONE:-}" != "true" ]] && declare -f post_update_to_api >/dev/null 2>&1; then
     if [[ $exit_code -ne 0 ]]; then
@@ -1071,6 +1088,14 @@ vm_preflight() {
   ssh_check
 }
 
+# One of several VMs (var_count): number the name.
+_vm_count_default() {
+  [[ -n "${_CS_COUNT_INDEX:-}" ]] || return 0
+  cs_count_mode default
+  HN="$(cs_count_hostname "$HN")"
+  echo -e "${HOSTNAME}${BOLD}${DGN}Hostname of this VM: ${BGN}${HN}${CL}"
+}
+
 vm_start_script() {
   vm_preflight
   if [[ "${VM_UNATTENDED:-0}" == "1" ]]; then
@@ -1078,6 +1103,7 @@ vm_start_script() {
     default_settings
     vm_apply_env_overrides
     vm_fit_cores
+    _vm_count_default
     echo -e "${INFO}${BOLD}${DGN}Unattended: script defaults with environment overrides${CL}"
     return 0
   fi
@@ -1088,8 +1114,10 @@ vm_start_script() {
     echo -e "${DEFAULT}${BOLD}${BL}Using Default Settings${CL}"
     default_settings
     vm_fit_cores
+    _vm_count_default
   else
     header_info
+    declare -f cs_count_mode >/dev/null 2>&1 && cs_count_mode advanced
     echo -e "${ADVANCED}${BOLD}${RD}Using Advanced Settings${CL}"
     # Scripts that ask the Cloud-Init question before this fork -- it picks the
     # disk image, so a default run has to answer it too -- never get to offer

@@ -306,6 +306,10 @@ base_settings() {
   [[ -n "${NSAPP:-}" ]] || return 0
   [[ -z "${var_brg:-}" ]] && var_brg="$(incus_pick_default_network)"
   _pve_base_settings "$@"
+  # One of several (var_count): the instance takes the numbered name as well.
+  if [[ -n "${_CS_COUNT_INDEX:-}" && "${METHOD:-}" =~ ^(default|generated)$ && -z "${var_ctid:-}" ]]; then
+    CT_ID="$(get_valid_container_id "${HN%%.*}")"
+  fi
 }
 
 # Incus create/deploy backend (overrides PVE create hooks)
@@ -655,6 +659,9 @@ description() {
   incus config set "${CT_NAME}" user.description "${APP} LXC (community-scripts)" 2>/dev/null || true
   incus config set "${CT_NAME}" user.community-scripts "1" 2>/dev/null || true
   post_update_to_api "done" "none" 2>/dev/null || true
+  if [[ -n "${_CS_COUNT_INDEX:-}" ]]; then
+    cs_count_created "$CT_NAME" "$IP"
+  fi
 }
 
 variables() {

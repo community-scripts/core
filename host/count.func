@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Copyright (c) 2021-2026 community-scripts ORG
+# License: MIT | https://github.com/community-scripts/core/raw/main/LICENSE
+
+# ==============================================================================
+# COUNT.FUNC — var_count: several containers or VMs from one run
+# ==============================================================================
+# Loaded by core/build.func and the two vm-core.func files, only when var_count is set.
+#
+# The script runs once per instance, each in its own process, so IDs, traps and
+# telemetry stay those of a single run. The first run asks its questions as
+# usual; the others get the same dialog answers. Default Settings only, or the
+# generator's mode=generated.
+# ==============================================================================
+
+[[ -n "${_CS_COUNT_LOADED:-}" ]] && return
+_CS_COUNT_LOADED=1
+
+_cs_count_fail() {
+  printf '\n  ✖️  %s\n\n' "$1"
+  exit 1
+}
+
+# cs_count_run "$@" - with the script's own arguments. Returns when there is
+# nothing to repeat, otherwise runs the instances and ends the script.
+cs_count_run() {
+  local count="${var_count:-1}"
+
+  # One of the runs started below. Nothing it starts may inherit these.
+  if [[ -n "${_CS_COUNT_INDEX:-}" ]]; then
+    export -n _CS_COUNT_INDEX _CS_COUNT_DIR
+    unset var_count
+    if type -P whiptail >/dev/null; then
+      whiptail() { _cs_count_whiptail "$@"; }
+    fi
+    return 0
+  fi
+
+  # Inside a container this is an update. The VM engines only run on a host and
+  # do not load the platform helper.
+  if declare -f detect_lxc_platform >/dev/null 2>&1; then
+    case "$(detect_lxc_platform)" in
+    container | incus-container) return 0 ;;
+    esac
+  fi
+
+  [[ "$count" =~ ^[1-9][0-9]?$ ]] || _cs_count_fail "var_count must be a number from 1 to 99, not '${count}'"
+  ((count > 1)) || return 0
+
+  # The Proxmox root check refuses this, but would not recognise it one process
+  # down. Incus runs for any user with access to it.
+  if command -v pveversion >/dev/null 2>&1; then
+    [[ "$(id -u)" == "0" && "$(ps -o comm= -p $PPID 2>/dev/null)" != "sudo" ]] || return 0
+  fi
+
+  if [[ -n "${var_mac:-}${VM_MAC:-}" ]]; then
+    _cs_count_fail "var_count cannot be combined with a fixed MAC address"
+  fi
+  if [[ -n "${var_ipv6_static:-}${IPV6_ADDR:-}" || "${CLOUDINIT_NETWORK_MODE:-}" == "static" ]] ||
+    [[ "${var_net:-dhcp}" != "dhcp" && "$var_net" != */*-*/* ]]; then
+    _cs_count_fail "var_count cannot be combined with a static IP; use DHCP, or a range in var_net (10.0.0.10/24-10.0.0.20/24)"
+  fi
+
+  local -a cmd
+  if [[ -n "${BASH_EXECUTION_STRING:-}" ]]; then
+    cmd=(bash -c "$BASH_EXECUTION_STRING" "$0" "$@")
+  elif [[ -f "$0" && "${BASH_SOURCE[-1]}" == "$0" ]]; then
+    cmd=(bash "$0" "$@")
+  else
+    _cs_count_fail "var_count needs the script as a file or as: bash -c \"\$(curl -fsSL <script-url>)\""
+  fi
+
+  # Holds the dialog answers, a password among them.
+  _CS_COUNT_DIR="$(mktemp -d)" || _cs_count_fail "Could not create a temporary directory"
+  trap 'rm -rf "$_CS_COUNT_DIR"' EXIT
+  export _CS_COUNT_DIR
+
+  local i rc=0 created=0
+  for ((i = 1; i <= count; i++)); do
+    # A fixed ID can only be the first one's; the rest take the next free ID.
+    ((i > 1)) && unset var_ctid VM_VMID
+    rm -f "${_CS_COUNT_DIR}/pos"
+    rc=0
+    # A local checkout sources the engine with stderr on /dev/null.
+    if [[ /proc/self/fd/2 -ef /dev/null ]]; then
+      _CS_COUNT_INDEX="$i" "${cmd[@]}" 2>&1 || rc=$?
+    else
+      _CS_COUNT_INDEX="$i" "${cmd[@]}" || rc=$?
+    fi
+    [[ -f "${_CS_COUNT_DIR}/default" ]] || exit "$rc"
+    created="$(wc -l 2>/dev/null <"${_CS_COUNT_DIR}/created")" || created=0
+    # Failed, or left without creating anything: the next one would do the same.
+    ((rc == 0 && created == i)) || break
+  done
+
+  printf '\n  Created %s of %s:\n' "$((created))" "$count"
+  [[ -f "${_CS_COUNT_DIR}/created" ]] && sed 's/^/    /' "${_CS_COUNT_DIR}/created"
+  printf '\n'
+  exit "$rc"
+}
+
+# cs_count_mode <method> - called once the settings mode is known.
+cs_count_mode() {
+  [[ -n "${_CS_COUNT_INDEX:-}" ]] || return 0
+  case "$1" in
+  default | generated | unattended) : 2>/dev/null >"${_CS_COUNT_DIR}/default" || true ;;
+  *)
+    unset _CS_COUNT_INDEX
+    msg_warn "var_count only works with Default Settings; creating one instance"
+    ;;
+  esac
+}
+
+# cs_count_hostname <name> - prints the name with this run's number added to
+# the host part: app-2, app-2.example.com
+cs_count_hostname() {
+  local host="${1%%.*}" domain="" suffix="${_CS_COUNT_INDEX:+-${_CS_COUNT_INDEX}}"
+  [[ "$1" == *.* ]] && domain=".${1#*.}"
+  printf '%s%s%s\n' "${host:0:63-${#suffix}}" "$suffix" "$domain"
+}
+
+# cs_count_created <id> <hostname>, on Incus <name> <address>
+cs_count_created() {
+  [[ -n "${_CS_COUNT_INDEX:-}" ]] || return 0
+  { printf '%s  %s\n' "$1" "$2" >>"${_CS_COUNT_DIR}/created"; } 2>/dev/null || true
+}
+
+# Stands in for whiptail. The first run records each answer under its dialog's
+# title and question, without digits: VM questions name the numbered host. Later
+# runs take the next answer recorded for that question, in order, and ask when
+# there is none. Callers sit in $(...), so the position is a file.
+_cs_count_whiptail() {
+  local title="" text="" arg prev="" rc=0 out="" n=0 pos=0 t r o
+  local log="${_CS_COUNT_DIR}/answers"
+  for arg in "$@"; do
+    case "$prev" in
+    --title) title="$arg" ;;
+    --menu | --radiolist | --checklist | --inputbox | --passwordbox | --yesno | --msgbox) text="$arg" ;;
+    esac
+    prev="$arg"
+  done
+  title="${title}|${text}"
+  title="${title//[$'\t\n'0-9]/}"
+
+  if [[ "${_CS_COUNT_INDEX:-1}" -gt 1 && -r "$log" ]]; then
+    [[ -r "${_CS_COUNT_DIR}/pos" ]] && pos="$(<"${_CS_COUNT_DIR}/pos")"
+    while IFS=$'\t' read -r t r o; do
+      n=$((n + 1))
+      ((n > pos)) || continue
+      [[ "$t" == "$title" ]] || continue
+      echo "$n" >"${_CS_COUNT_DIR}/pos"
+      [[ -z "$o" ]] || base64 -d <<<"$o" >&2
+      return "$r"
+    done <"$log"
+  fi
+
+  # The dialog is drawn on stdout, the answer comes on stderr.
+  { out="$(command whiptail "$@" 2>&1 1>&4)" || rc=$?; } 4>&1
+  if [[ "${_CS_COUNT_INDEX:-}" == "1" ]] && ((rc <= 1)); then
+    { printf '%s\t%s\t%s\n' "$title" "$rc" "$(printf '%s' "$out" | base64 -w0)" >>"$log"; } 2>/dev/null || true
+  fi
+  [[ -z "$out" ]] || printf '%s' "$out" >&2
+  return "$rc"
+}
