@@ -72,6 +72,9 @@ setup_composer() {
       msg_warn "Composer self-update failed, continuing with current version"
     }
     "$COMPOSER_BIN" config --global process-timeout 600 >/dev/null 2>&1 || true
+    # Composer 2.9 refuses packages with a known advisory, which stops every app
+    # whose upstream requirements still name one (phpmailer 6, scheb/2fa-bundle).
+    "$COMPOSER_BIN" config --global audit.block-insecure false >/dev/null 2>&1 || true
     local UPDATED_VERSION
     UPDATED_VERSION=$("$COMPOSER_BIN" --version 2>/dev/null | awk '{print $3}')
     cache_installed_version "composer" "$UPDATED_VERSION"
@@ -109,6 +112,7 @@ setup_composer() {
 
   chmod +x "$COMPOSER_BIN"
   "$COMPOSER_BIN" config --global process-timeout 600 >/dev/null 2>&1 || true
+  "$COMPOSER_BIN" config --global audit.block-insecure false >/dev/null 2>&1 || true
   $STD "$COMPOSER_BIN" self-update --no-interaction || {
     msg_warn "Composer self-update failed after fresh install"
   }
