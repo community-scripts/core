@@ -4483,6 +4483,10 @@ EOF
   fi
 
   post_update_to_api "done" "none"
+
+  if [[ -n "${_CS_COUNT_INDEX:-}" ]]; then
+    cs_count_created "$CTID" "${HN:-}"
+  fi
 }
 
 # ==============================================================================

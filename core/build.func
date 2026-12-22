@@ -242,7 +242,7 @@ _CS_ENGINE_FILES=(
   ui/menu.func ui/validate.func vm/cloud-init.func vm/common.func
   core/core.func core/dev-mode.func core/error_handler.func
   lxc/install.func lxc/platform.func host/preflight.func
-  host/source-origin.func lib/tools.func lib/db.func
+  host/count.func host/source-origin.func lib/tools.func lib/db.func
   lib/forge.func lib/hwaccel.func lib/runtime.func
   lib/system.func host/validate.func
   pve/backend.func pve/vm-app.func pve/vm-core.func
@@ -352,6 +352,13 @@ _cs_start_host_probes() {
   CS_PROBE_DIR="$dir"
   return 0
 }
+
+# Before the probes and the prefetch: with var_count every instance does its own.
+if [[ -n "${var_count:-}${_CS_COUNT_INDEX:-}" ]]; then
+  _cs_source_func "lxc/platform.func"
+  _cs_source_func "host/count.func"
+  cs_count_run "$@"
+fi
 
 _cs_start_host_probes
 _cs_prefetch_engine || true
