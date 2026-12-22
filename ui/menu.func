@@ -267,7 +267,7 @@ install_script() {
   # --- Support CLI argument as direct preset (default, advanced, …) ---
   CHOICE="${mode:-${1:-}}"
   # The first of several (var_count) already chose, by way of Settings perhaps.
-  [[ "${_CS_COUNT_INDEX:-1}" -gt 1 ]] && CHOICE="default"
+  [[ "${_CS_COUNT_INDEX:-1}" -gt 1 ]] && CHOICE="${mode:-default}"
 
   # If no CLI argument → show whiptail menu
   # Build menu dynamically based on available options

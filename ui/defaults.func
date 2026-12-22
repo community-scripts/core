@@ -277,7 +277,7 @@ base_settings() {
     requested_hostname="$NSAPP"
   fi
   HN="$requested_hostname"
-  if [[ -n "${_CS_COUNT_INDEX:-}" && "${METHOD:-}" == "default" ]]; then
+  if [[ -n "${_CS_COUNT_INDEX:-}" && "${METHOD:-}" =~ ^(default|generated)$ ]]; then
     HN="$(cs_count_hostname "$HN")"
   fi
 

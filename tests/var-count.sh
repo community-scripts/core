@@ -78,12 +78,15 @@ expect "and lists what exists" 1 "$(grep -c 'Created 1 of 3' <<<"$OUT")"
 run var_count=3 TEST_CANCEL_AT=1
 expect "a cancel stops the rest" "1|0" "$(runs)|$RC"
 
+run var_count=2 TEST_MODE=generated
+expect "the generator's mode" 2 "$(runs)"
+
 run var_count=3 TEST_MODE=advanced
 expect "advanced settings: one instance" 1 "$(runs)"
 expect "and a warning" 1 "$(grep -c 'warn: var_count only works' <<<"$OUT")"
 
 for bad in var_count=0 var_count=abc var_count=100 var_mac=02:00:00:00:00:01 VM_MAC=02:00:00:00:00:01 \
-  var_net=10.0.0.5/24 var_ipv6_static=fd00::5/64; do
+  var_net=10.0.0.5/24 var_ipv6_static=fd00::5/64 IPV6_ADDR=fd00::5/64; do
   run var_count=3 "$bad"
   expect "$bad is refused" "0|1" "$(runs)|$RC"
 done

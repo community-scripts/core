@@ -20,7 +20,7 @@ Incus. Only what happens with the value afterwards does. `pve/vm-core.func` and
 ## [`count.func`](../host/count.func)
 
 `var_count=5` creates five containers or VMs from one run, on Proxmox VE and
-Incus, with Default Settings only (or `VM_UNATTENDED=1`):
+Incus, with Default Settings only (or `mode=generated`, or `VM_UNATTENDED=1`):
 
 ```bash
 var_count=5 bash -c "$(curl -fsSL https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/ct/debian.sh)"

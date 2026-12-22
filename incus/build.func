@@ -307,7 +307,7 @@ base_settings() {
   [[ -z "${var_brg:-}" ]] && var_brg="$(incus_pick_default_network)"
   _pve_base_settings "$@"
   # One of several (var_count): the instance takes the numbered name as well.
-  if [[ -n "${_CS_COUNT_INDEX:-}" && "${METHOD:-}" == "default" && -z "${var_ctid:-}" ]]; then
+  if [[ -n "${_CS_COUNT_INDEX:-}" && "${METHOD:-}" =~ ^(default|generated)$ && -z "${var_ctid:-}" ]]; then
     CT_ID="$(get_valid_container_id "${HN%%.*}")"
   fi
 }

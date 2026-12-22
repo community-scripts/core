@@ -9,7 +9,8 @@
 #
 # The script runs once per instance, each in its own process, so IDs, traps and
 # telemetry stay those of a single run. The first run asks its questions as
-# usual; the others get the same dialog answers. Default Settings only.
+# usual; the others get the same dialog answers. Default Settings only, or the
+# generator's mode=generated.
 # ==============================================================================
 
 [[ -n "${_CS_COUNT_LOADED:-}" ]] && return
@@ -55,7 +56,7 @@ cs_count_run() {
   if [[ -n "${var_mac:-}${VM_MAC:-}" ]]; then
     _cs_count_fail "var_count cannot be combined with a fixed MAC address"
   fi
-  if [[ -n "${var_ipv6_static:-}" || "${CLOUDINIT_NETWORK_MODE:-}" == "static" ]] ||
+  if [[ -n "${var_ipv6_static:-}${IPV6_ADDR:-}" || "${CLOUDINIT_NETWORK_MODE:-}" == "static" ]] ||
     [[ "${var_net:-dhcp}" != "dhcp" && "$var_net" != */*-*/* ]]; then
     _cs_count_fail "var_count cannot be combined with a static IP; use DHCP, or a range in var_net (10.0.0.10/24-10.0.0.20/24)"
   fi
@@ -102,7 +103,7 @@ cs_count_run() {
 cs_count_mode() {
   [[ -n "${_CS_COUNT_INDEX:-}" ]] || return 0
   case "$1" in
-  default | unattended) : 2>/dev/null >"${_CS_COUNT_DIR}/default" || true ;;
+  default | generated | unattended) : 2>/dev/null >"${_CS_COUNT_DIR}/default" || true ;;
   *)
     unset _CS_COUNT_INDEX
     msg_warn "var_count only works with Default Settings; creating one instance"
