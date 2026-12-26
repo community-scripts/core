@@ -310,6 +310,37 @@ _eh_write_debug_log() {
 # Sets _EH_ACTIVE_LOG rather than echoing: the _SILENT_FAILED_LOG unset has to
 # take effect in the caller's shell, which a $(...) subshell would discard.
 # ------------------------------------------------------------------------------
+_eh_unit_journal() {
+  local command="$1" capture="${2:-}" word verb="" unit out=""
+  local -a words=() units=()
+  [[ "$(_eh_command_word "$command")" == "systemctl" ]] || return 0
+  command -v journalctl >/dev/null 2>&1 || return 0
+  command="${command#*systemctl}"
+  read -ra words <<<"${command%%[;&|]*}" || true
+  for word in "${words[@]}"; do
+    word="${word//[\"\']/}"
+    case "$word" in
+    "" | -* | *[\$\<\>\`]*) ;;
+    *) [[ -z "$verb" ]] && verb="$word" || units+=("$word") ;;
+    esac
+  done
+  if ((${#units[@]} == 0)); then
+    read -ra units <<<"$(systemctl --failed --plain --no-legend 2>/dev/null | awk '{print $1}' | tr '\n' ' ')" || true
+  fi
+  for unit in "${units[@]:0:5}"; do
+    systemctl is-active --quiet "$unit" 2>/dev/null && continue
+    out+="--- journal of ${unit} ---"$'\n'
+    out+="$(timeout 10 journalctl -u "$unit" -n 20 -o cat --no-pager 2>&1)"$'\n'
+  done
+  [[ -n "$out" ]] || return 0
+  [[ -z "${_EH_ACTIVE_LOG:-}" ]] || printf '%s' "$out" >>"$_EH_ACTIVE_LOG" 2>/dev/null || true
+  if [[ -n "$capture" && -s "$capture" ]]; then
+    declare -f _tm_clean_log >/dev/null 2>&1 && out="$(_tm_clean_log <<<"$out")"
+    printf '%s\n' "$out" >>"$capture" 2>/dev/null || true
+  fi
+  return 0
+}
+
 _eh_resolve_log() {
   _EH_ACTIVE_LOG=""
   if [[ -n "${_SILENT_FAILED_LOG:-}" && -s "${_SILENT_FAILED_LOG}" ]]; then
@@ -670,6 +701,7 @@ error_handler() {
   explanation="$(_eh_explanation "$exit_code" "$command")"
 
   _eh_resolve_log
+  [[ "$exit_code" == 150 ]] && _eh_unit_journal "$command" "$capture"
   _eh_report "$exit_code" "$command" "$line_number" "$capture"
 
   _EH_REPORTING=1

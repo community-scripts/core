@@ -47,6 +47,7 @@ _eh_resolve_log
 _eh_signal_exit
 _eh_source_line
 _eh_tools_for
+_eh_unit_journal
 _eh_warn
 _eh_write_debug_log
 _eh_write_errinfo

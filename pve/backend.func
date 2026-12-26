@@ -751,6 +751,13 @@ build_container() {
   fi
 
   # MTU
+  local _mtu="${MTU#,mtu=}" _bridge_mtu=""
+  read -r _bridge_mtu 2>/dev/null <"/sys/class/net/${_bridge}/mtu" || true
+  # A container whose MTU exceeds the bridge's is created but does not start.
+  if [[ "$_mtu" =~ ^[0-9]+$ && "$_bridge_mtu" =~ ^[0-9]+$ ]] && ((_mtu > _bridge_mtu)); then
+    msg_warn "MTU ${_mtu} is above the ${_bridge_mtu} of ${_bridge}, using ${_bridge_mtu}"
+    MTU="$_bridge_mtu"
+  fi
   if [[ -n "$MTU" ]]; then
     case "$MTU" in
     ,mtu=*) NET_STRING+="$MTU" ;;
