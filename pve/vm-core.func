@@ -1096,12 +1096,29 @@ _vm_count_default() {
   echo -e "${HOSTNAME}${BOLD}${DGN}Hostname of this VM: ${BGN}${HN}${CL}"
 }
 
+# qm create takes a bridge this node does not have; only the start fails.
+_vm_check_bridge() {
+  local bridges uplink
+  [[ -n "${BRG:-}" ]] && ! ip -o link show "$BRG" &>/dev/null || return 0
+  bridges="$({ ip -o link show type bridge; ip -o link show type openvswitch; } 2>/dev/null | awk -F': ' '{print $2}' | grep -vE '^(fwbr|docker|br-)' | sort -u)"
+  uplink="$(ip -o route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)"
+  if [[ -z "${VM_BRIDGE:-}" && -n "$uplink" ]] && grep -qxF -- "$uplink" <<<"$bridges"; then
+    msg_warn "Bridge ${BRG} does not exist on this node, using ${uplink}"
+    BRG="$uplink"
+    return 0
+  fi
+  msg_error "Bridge ${BRG} does not exist on this node"
+  msg_error "Bridges here: ${bridges//$'\n'/ } - pick one in Advanced Settings or set VM_BRIDGE."
+  exit 208
+}
+
 vm_start_script() {
   vm_preflight
   if [[ "${VM_UNATTENDED:-0}" == "1" ]]; then
     METHOD="unattended"
     default_settings
     vm_apply_env_overrides
+    _vm_check_bridge
     vm_fit_cores
     _vm_count_default
     echo -e "${INFO}${BOLD}${DGN}Unattended: script defaults with environment overrides${CL}"
@@ -1113,6 +1130,7 @@ vm_start_script() {
     header_info
     echo -e "${DEFAULT}${BOLD}${BL}Using Default Settings${CL}"
     default_settings
+    _vm_check_bridge
     vm_fit_cores
     _vm_count_default
   else
