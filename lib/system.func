@@ -996,12 +996,20 @@ EOF
       msg_error "Hint: Check connectivity to packages.sury.org (packages.sury.org/php)"
       return 7
     fi
-    # Don't use /dev/null redirection for dpkg as it may use background processes
-    dpkg -i /tmp/debsuryorg-archive-keyring.deb >>"$(get_active_logfile)" 2>&1 || {
-      msg_error "Failed to install PHP keyring"
+    # dpkg does not wait for its lock, and it asks about a changed conffile
+    local dpkg_out="" dpkg_try dpkg_rc=1
+    for ((dpkg_try = 0; dpkg_try < 60; dpkg_try++)); do
+      dpkg_rc=0
+      dpkg_out="$(DEBIAN_FRONTEND=noninteractive dpkg --force-confnew -i /tmp/debsuryorg-archive-keyring.deb 2>&1 </dev/null)" || dpkg_rc=$?
+      [[ "$dpkg_rc" -ne 0 && "$dpkg_out" == *"lock was locked"* ]] || break
+      sleep 2
+    done
+    printf '%s\n' "$dpkg_out" >>"$(get_active_logfile)"
+    if [[ "$dpkg_rc" -ne 0 ]]; then
+      msg_error "Failed to install PHP keyring: $(grep -m1 -i 'error' <<<"$dpkg_out" || echo "dpkg exit code ${dpkg_rc}")"
       rm -f /tmp/debsuryorg-archive-keyring.deb
       return 100
-    }
+    fi
     rm -f /tmp/debsuryorg-archive-keyring.deb
 
     # Setup repository
