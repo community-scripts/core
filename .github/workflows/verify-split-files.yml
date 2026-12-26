@@ -31,6 +31,7 @@ on:
       - "tests/uv-required-version.sh"
       - "tests/uv-download-mirror.sh"
       - "tests/docker-lxcfs.sh"
+      - "tests/vm-missing-default-bridge.sh"
       - "tests/service-start-journal.sh"
       - "tests/docker-legacy-compose.sh"
       - "tests/install-script-fetch.sh"
@@ -144,6 +145,7 @@ on:
       - "tests/uv-required-version.sh"
       - "tests/uv-download-mirror.sh"
       - "tests/docker-lxcfs.sh"
+      - "tests/vm-missing-default-bridge.sh"
       - "tests/service-start-journal.sh"
       - "tests/docker-legacy-compose.sh"
       - "tests/install-script-fetch.sh"
@@ -283,6 +285,8 @@ jobs:
       - name: Docker lxcfs visibility regression tests
         run: bash tests/docker-lxcfs.sh
 
+      - name: VM default bridge tests
+        run: bash tests/vm-missing-default-bridge.sh
       - name: Failed service journal tests
         run: bash tests/service-start-journal.sh
 
