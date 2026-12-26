@@ -1145,7 +1145,15 @@ net.ipv6.conf.all.disable_ipv6 = 1
 net.ipv6.conf.default.disable_ipv6 = 1
 net.ipv6.conf.lo.disable_ipv6 = 1
 EOF
-    $STD sysctl -p /etc/sysctl.d/99-disable-ipv6.conf
+    if command -v sysctl >/dev/null 2>&1; then
+      $STD sysctl -p /etc/sysctl.d/99-disable-ipv6.conf
+    else
+      # Kali's template has no procps; systemd applies the file at boot
+      local _if
+      for _if in all default lo; do
+        echo 1 >"/proc/sys/net/ipv6/conf/${_if}/disable_ipv6"
+      done
+    fi
 
     # For OpenRC, ensure sysctl runs at boot
     if [[ "$INIT_SYSTEM" == "openrc" ]]; then
