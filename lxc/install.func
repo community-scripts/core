@@ -1272,10 +1272,88 @@ setting_up_container() {
 }
 
 # ------------------------------------------------------------------------------
+# _net_proxy_endpoint
+#
+# Splits an http(s) proxy URL into the "host port" pair a raw socket probe
+# needs: strips the scheme, any user:pass@ userinfo and any path, and falls
+# back to port 80 when the URL carries none. IPv6 literals in brackets are
+# kept intact. Prints nothing and returns 1 when no host can be parsed.
+# ------------------------------------------------------------------------------
+_net_proxy_endpoint() {
+  local url="${1:-}" hp="" host="" port=""
+  [[ -z "$url" ]] && return 1
+  hp="${url#*://}"
+  hp="${hp%%/*}"
+  hp="${hp##*@}"
+  [[ -z "$hp" ]] && return 1
+  if [[ "$hp" == \[* ]]; then
+    host="${hp%%\]*}]"
+    port="${hp#*\]:}"
+    [[ "$port" == "$hp" ]] && port=""
+  elif [[ "$hp" == *:* ]]; then
+    host="${hp%%:*}"
+    port="${hp##*:}"
+  else
+    host="$hp"
+  fi
+  [[ -z "$host" ]] && return 1
+  printf '%s %s\n' "$host" "${port:-80}"
+}
+
+# ------------------------------------------------------------------------------
+# _net_proxy_raw_probe
+#
+# The proxy check without curl or wget: one absolute-form HTTP GET -- the
+# request a proxy is built to serve -- over /dev/tcp. Proxies answer with their
+# own status line, so a 2xx/3xx here means the proxy resolves the target and
+# forwards for us, which is all an install behind a proxy needs.
+# ------------------------------------------------------------------------------
+_net_proxy_raw_probe() {
+  local host="$1" port="$2" resp
+  resp="$(timeout 12 bash -c '
+    exec 3<>/dev/tcp/"$1"/"$2" || exit 1
+    printf "GET http://deb.debian.org/debian/ HTTP/1.0\r\nHost: deb.debian.org\r\n\r\n" >&3
+    IFS= read -r -t 10 line <&3
+    printf "%s" "$line"' _ "$host" "$port" 2>/dev/null)" || return 1
+  [[ "$resp" == HTTP/*" 2"* || "$resp" == HTTP/*" 3"* ]]
+}
+
+# ------------------------------------------------------------------------------
+# _net_proxy_reachable
+#
+# Proves the configured HTTP proxy actually forwards traffic, not merely that
+# its port accepts connections. curl and wget speak the proxy protocol
+# natively; the raw probe covers a container where neither exists yet. The
+# target is a plain HTTP URL on purpose: no CA bundle is installed this early
+# in a build, and apt's own repositories are served over HTTP.
+# ------------------------------------------------------------------------------
+_net_proxy_reachable() {
+  local proxy="${1:-}"
+  [[ -z "$proxy" ]] && return 1
+  if command -v curl &>/dev/null; then
+    curl -x "$proxy" -sS -o /dev/null --connect-timeout 5 --max-time 15 \
+      "http://deb.debian.org/debian/" &>/dev/null && return 0
+    return 1
+  fi
+  if command -v wget &>/dev/null; then
+    wget -e use_proxy=yes -e "http_proxy=$proxy" -q -T 15 -O /dev/null \
+      "http://deb.debian.org/debian/" &>/dev/null && return 0
+    return 1
+  fi
+  local hp
+  hp="$(_net_proxy_endpoint "$proxy")" || return 1
+  _net_proxy_raw_probe "${hp% *}" "${hp##* }"
+}
+
+# ------------------------------------------------------------------------------
 # network_check()
 #
-# Comprehensive network connectivity check for IPv4 and IPv6
-# Tests connectivity to DNS servers and verifies DNS resolution
+# Comprehensive network connectivity check for IPv4 and IPv6.
+# When an HTTP proxy is configured it is proven first: a proxy-only network --
+# a restricted VLAN, a corporate egress filter -- has no direct route out by
+# design, and failing the check there killed installs the proxy would have
+# carried. The direct ping/TCP probes stay the fallback for when no proxy is
+# set or it does not answer, and DNS resolution is verified afterwards.
 # ------------------------------------------------------------------------------
 network_check() {
   set +e
@@ -1283,6 +1361,23 @@ network_check() {
   local ipv4_connected=false
   local ipv6_connected=false
   sleep 1
+
+  # Same precedence order configure_http_proxy() uses, plus the profile.d file
+  # the host writes before handing over: a non-login shell under lxc-attach
+  # never sources it on its own.
+  local _net_proxy="${HTTP_PROXY:-${http_proxy:-${var_http_proxy:-}}}"
+  local _net_proxy_profile="${CS_PROXY_PROFILE:-/etc/profile.d/90-http-proxy.sh}"
+  if [[ -z "$_net_proxy" && -r "$_net_proxy_profile" ]]; then
+    _net_proxy="$(bash -c ". '$_net_proxy_profile' >/dev/null 2>&1; printf \"%s\" \"\${http_proxy:-\${HTTP_PROXY:-}}\"")"
+  fi
+  local _net_proxy_ok=false
+  if [[ -n "$_net_proxy" ]]; then
+    if _net_proxy_reachable "$_net_proxy"; then
+      _net_proxy_ok=true
+    else
+      msg_warn "Configured HTTP proxy is not answering - falling back to direct checks"
+    fi
+  fi
 
   # ICMP is not connectivity. A firewall that permits outbound 80/443 and drops
   # ping is an ordinary setup, and apt works perfectly behind it -- one reporter
@@ -1299,7 +1394,10 @@ network_check() {
     return 1
   }
 
-  if ping -c 1 -W 1 1.1.1.1 &>/dev/null || ping -c 1 -W 1 8.8.8.8 &>/dev/null || ping -c 1 -W 1 9.9.9.9 &>/dev/null; then
+  if [[ $_net_proxy_ok == true ]]; then
+    msg_ok "IPv4 Internet Connected (via HTTP proxy)"
+    ipv4_connected=true
+  elif ping -c 1 -W 1 1.1.1.1 &>/dev/null || ping -c 1 -W 1 8.8.8.8 &>/dev/null || ping -c 1 -W 1 9.9.9.9 &>/dev/null; then
     msg_ok "IPv4 Internet Connected"
     ipv4_connected=true
   elif _net_tcp_reachable; then
@@ -1310,13 +1408,17 @@ network_check() {
   fi
 
   # Debian's iputils no longer ships a ping6 binary; and missing IPv6 is not an error.
-  local -a _ping6=(ping6)
-  command -v ping6 &>/dev/null || _ping6=(ping -6)
-  if "${_ping6[@]}" -c 1 -W 1 2606:4700:4700::1111 &>/dev/null || "${_ping6[@]}" -c 1 -W 1 2001:4860:4860::8888 &>/dev/null || "${_ping6[@]}" -c 1 -W 1 2620:fe::fe &>/dev/null; then
-    msg_ok "IPv6 Internet Connected"
-    ipv6_connected=true
-  else
-    msg_custom "ℹ️" "${YW}" "No IPv6 Internet (IPv4 is enough)"
+  # Skipped when a proxy carries the traffic: direct IPv6 is irrelevant there,
+  # and probing it would only add timeouts and a misleading "No IPv6" line.
+  if [[ $_net_proxy_ok == false ]]; then
+    local -a _ping6=(ping6)
+    command -v ping6 &>/dev/null || _ping6=(ping -6)
+    if "${_ping6[@]}" -c 1 -W 1 2606:4700:4700::1111 &>/dev/null || "${_ping6[@]}" -c 1 -W 1 2001:4860:4860::8888 &>/dev/null || "${_ping6[@]}" -c 1 -W 1 2620:fe::fe &>/dev/null; then
+      msg_ok "IPv6 Internet Connected"
+      ipv6_connected=true
+    else
+      msg_custom "ℹ️" "${YW}" "No IPv6 Internet (IPv4 is enough)"
+    fi
   fi
 
   # If both IPv4 and IPv6 checks fail, prompt the user
@@ -1355,7 +1457,14 @@ network_check() {
   done
 
   if [[ "$DNS_FAILED" == true ]]; then
-    fatal "$GIT_STATUS"
+    if [[ $_net_proxy_ok == true ]]; then
+      # Every fetch apt, curl and git makes goes through the proxy, which
+      # resolves the names itself; a resolver the container cannot use does not
+      # block an install behind it.
+      msg_warn "$GIT_STATUS (names are resolved by the proxy)"
+    else
+      fatal "$GIT_STATUS"
+    fi
   else
     msg_ok "$GIT_STATUS"
   fi
@@ -1370,8 +1479,16 @@ network_check() {
       fi
     done
     if [[ "$APT_DNS_OK" == false ]]; then
-      msg_warn "APT repository DNS resolution failed, injecting public DNS servers"
-      echo -e "nameserver 8.8.8.8\nnameserver 1.1.1.1" >/etc/resolv.conf
+      if [[ $_net_proxy_ok == true ]]; then
+        # 8.8.8.8/1.1.1.1 are unreachable from a proxy-only network, and
+        # overwriting the resolver would break the internal names such a
+        # network relies on (apt-cacher-ng, the proxy host itself). apt gets
+        # its repositories through the proxy, which resolves the names.
+        msg_warn "APT repository DNS resolution failed locally; the proxy resolves the names for apt"
+      else
+        msg_warn "APT repository DNS resolution failed, injecting public DNS servers"
+        echo -e "nameserver 8.8.8.8\nnameserver 1.1.1.1" >/etc/resolv.conf
+      fi
     fi
   fi
 

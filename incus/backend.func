@@ -1047,8 +1047,12 @@ http://dl-cdn.alpinelinux.org/alpine/${alpine_rel}/main
 http://dl-cdn.alpinelinux.org/alpine/${alpine_rel}/community
 EOF"
     if ! incus_ct_exec /bin/sh -c 'getent hosts dl-cdn.alpinelinux.org >/dev/null 2>&1'; then
-      msg_warn "Alpine repository DNS resolution failed in container, injecting public DNS servers"
-      incus_ct_exec /bin/sh -c 'printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" >/etc/resolv.conf' || true
+      # See the Debian branch below: on a proxy-only network public DNS is
+      # unreachable and overwriting the resolver breaks the internal names.
+      if [[ -z "${HTTP_PROXY:-}" && "${APT_CACHER:-}" != "yes" ]]; then
+        msg_warn "Alpine repository DNS resolution failed in container, injecting public DNS servers"
+        incus_ct_exec /bin/sh -c 'printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" >/etc/resolv.conf' || true
+      fi
     fi
     local _apk_log="${BUILD_LOG:-${INCUS_BUILD_LOG:-/dev/null}}"
     incus_ct_exec ash -c "apk add bash newt curl openssh nano mc ncurses jq" >>"$_apk_log" 2>&1 || {
@@ -1090,8 +1094,14 @@ EOF"
     [[ "$ARCH" == "arm64" ]] && _base_pkgs+=" openssh-server wget gcc"
 
     if ! incus_ct_exec bash -c "${_ct_env} getent hosts deb.debian.org >/dev/null 2>&1 && getent hosts archive.ubuntu.com >/dev/null 2>&1"; then
-      msg_warn "APT repository DNS resolution failed in container, injecting public DNS servers"
-      incus_ct_exec bash -c "echo -e 'nameserver 8.8.8.8\nnameserver 1.1.1.1' >/etc/resolv.conf" || true
+      # Public DNS is unreachable from a proxy-only network, and overwriting the
+      # resolver would break the internal names such a network relies on
+      # (apt-cacher-ng, the proxy host itself); apt reaches its repositories
+      # through the proxy or the cacher, which resolve the names themselves.
+      if [[ -z "${HTTP_PROXY:-}" && "${APT_CACHER:-}" != "yes" ]]; then
+        msg_warn "APT repository DNS resolution failed in container, injecting public DNS servers"
+        incus_ct_exec bash -c "echo -e 'nameserver 8.8.8.8\nnameserver 1.1.1.1' >/etc/resolv.conf" || true
+      fi
     fi
 
     # apt's output goes to the log: sent to /dev/null, 16 failed runs in two weeks said nothing about why.

@@ -1566,8 +1566,14 @@ EOF
 
     # Detect broken DNS resolver (e.g. Tailscale MagicDNS) and inject public DNS
     if ! pct exec "$CTID" -- bash -c "${_ct_env} getent hosts deb.debian.org >/dev/null 2>&1 && getent hosts archive.ubuntu.com >/dev/null 2>&1"; then
-      msg_warn "APT repository DNS resolution failed in container, injecting public DNS servers"
-      pct exec "$CTID" -- bash -c "echo -e 'nameserver 8.8.8.8\nnameserver 1.1.1.1' >/etc/resolv.conf"
+      # Public DNS is unreachable from a proxy-only network, and overwriting the
+      # resolver would break the internal names such a network relies on
+      # (apt-cacher-ng, the proxy host itself); apt reaches its repositories
+      # through the proxy or the cacher, which resolve the names themselves.
+      if [[ -z "${HTTP_PROXY:-}" && "${APT_CACHER:-}" != "yes" ]]; then
+        msg_warn "APT repository DNS resolution failed in container, injecting public DNS servers"
+        pct exec "$CTID" -- bash -c "echo -e 'nameserver 8.8.8.8\nnameserver 1.1.1.1' >/etc/resolv.conf"
+      fi
       # Still no names: apt spends ten minutes on its sources and mirrors before it gives up.
       if [[ -z "${HTTP_PROXY:-}" && "${APT_CACHER:-}" != "yes" ]] && ! pct exec "$CTID" -- getent hosts deb.debian.org &>/dev/null; then
         _pve_ct_net_facts "$BUILD_LOG" || {
