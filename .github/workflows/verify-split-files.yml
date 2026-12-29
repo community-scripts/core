@@ -38,6 +38,7 @@ on:
       - "tests/java-memory.sh"
       - "tests/pve-no-ip-facts.sh"
       - "tests/apt-lists-lock.sh"
+      - "tests/update-config-prompts.sh"
       - "tests/sudo-env.sh"
       - "tests/template-broken.sh"
       - "tests/template-catalog-timeout.sh"
@@ -152,6 +153,7 @@ on:
       - "tests/java-memory.sh"
       - "tests/pve-no-ip-facts.sh"
       - "tests/apt-lists-lock.sh"
+      - "tests/update-config-prompts.sh"
       - "tests/sudo-env.sh"
       - "tests/template-broken.sh"
       - "tests/template-catalog-timeout.sh"
@@ -307,6 +309,9 @@ jobs:
 
       - name: A held package lists lock is waited for, not taken for a bad mirror
         run: bash tests/apt-lists-lock.sh
+
+      - name: An update does not wait for a config question nobody sees
+        run: bash tests/update-config-prompts.sh
 
       - name: Unofficial source notice tests
         run: bash tests/unofficial-source.sh
