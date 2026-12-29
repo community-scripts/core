@@ -538,7 +538,8 @@ _eh_hint_from_log() {
 
   elif grep -qE "Could not get lock|dpkg frontend lock|waiting for it to exit|E: Unable to lock" <<<"$tail_txt"; then
     _eh_warn "APT or dpkg lock conflict detected."
-    _eh_warn "Hint: Another package manager process may be running. Try 'rm /var/lib/dpkg/lock-frontend && dpkg --configure -a' inside the container."
+    _eh_warn "Hint: Another package manager is still running in the container. 'fuser -v /var/lib/dpkg/lock-frontend' shows which one."
+    _eh_warn "Hint: Let it finish. If it hangs, end that process and run 'dpkg --configure -a'. Do not delete the lock file."
 
   elif grep -qE "No space left on device|disk quota exceeded|ENOSPC" <<<"$tail_txt"; then
     _eh_warn "Disk space exhausted during installation."

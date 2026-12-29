@@ -2763,12 +2763,16 @@ apt_update_safe() {
 _cs_conffile_list() {
   # 2>/dev/null hides find's message about an unreadable /etc/credstore, not its
   # exit status, which pipefail then passes on as if sort had failed.
-  { find "${_CS_CONFFILE_ROOT:-/etc}" -maxdepth 6 \( -name '*.dpkg-dist' -o -name '*.dpkg-new' \) 2>/dev/null || true; } | LC_ALL=C sort
+  { find "${_CS_CONFFILE_ROOT:-/etc}" -maxdepth 6 \( -name '*.dpkg-dist' -o -name '*.dpkg-new' -o -name '*.ucf-dist' \) 2>/dev/null || true; } | LC_ALL=C sort
 }
 
 apt_conffile_guard() {
   command -v apt-get >/dev/null 2>&1 || return 0
   [[ -n "${_CS_CONFFILE_GUARD:-}" ]] && return 0
+
+  # ucf (php.ini, smb.conf, ...) ignores dpkg's options and asks in a dialog of
+  # its own. The update hides apt's output, so nobody saw it and apt never ended.
+  export UCF_FORCE_CONFFOLD=1 DEBIAN_FRONTEND="${DEBIAN_FRONTEND:-noninteractive}"
 
   local conf
   conf="$(mktemp 2>/dev/null)" || return 0
@@ -2797,7 +2801,7 @@ apt_conffile_report() {
   local f
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
-    echo -e "${TAB}${YW}${f%.dpkg-*}${CL} - new upstream version at ${YW}${f}${CL}"
+    echo -e "${TAB}${YW}${f%.*-*}${CL} - new upstream version at ${YW}${f}${CL}"
   done <<<"$added"
   return 0
 }

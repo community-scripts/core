@@ -1936,7 +1936,9 @@ ensure_apt_working() {
     fuser /var/lib/apt/lists/lock &>/dev/null ||
     fuser /var/cache/apt/archives/lock &>/dev/null; do
     if ((waited >= max_wait)); then
-      msg_warn "APT lock held for ${max_wait}s, attempting to continue anyway"
+      local holder
+      holder="$(ps -o pid=,args= -p "$(fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock /var/cache/apt/archives/lock 2>/dev/null)" 2>/dev/null | head -n1)" || true
+      msg_warn "APT lock held for ${max_wait}s${holder:+ by process ${holder## }}, attempting to continue anyway"
       break
     fi
     debug_log "Waiting for APT lock (${waited}s)..."
