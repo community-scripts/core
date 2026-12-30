@@ -30,7 +30,7 @@ _vm_tool_package() {
   jq | curl | pv | unzip | zstd | bzip2 | gzip | openssl | wget | rsync) echo "$1" ;;
   gunzip) echo gzip ;;
   xz) echo xz-utils ;;
-  7z) echo 7zip ;;
+  7z) echo p7zip-full ;; # 7zip has only 7zz on PVE 8
   virt-customize | virt-resize | virt-filesystems | guestfish) echo libguestfs-tools ;;
   *) return 1 ;;
   esac
