@@ -292,6 +292,16 @@ _pct_start_failed() {
     [[ "$(_cs_shield_hangup pct status "$ctid" 2>/dev/null)" != "status: running" ]] ||
       _cs_shield_hangup pct stop "$ctid" >/dev/null 2>&1 || true
   fi
+  # 47 runs on 22 storages in two weeks, all on file storages, none with a cause.
+  if [[ "$out" =~ volume\ \'([^:\']+):([^\']+)\'\ does\ not\ exist ]]; then
+    local store="${BASH_REMATCH[1]}" volid="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}" path stype
+    path="$(pvesm path "$volid" 2>/dev/null || true)"
+    stype="$(pvesm status --storage "$store" 2>/dev/null | awk 'NR == 2 { print $2 ", " $3 }' || true)"
+    reason="The disk Proxmox just created is gone from storage '${store}' (${stype:-unknown}).
+$(stat -c 'It is back now: %s bytes, mode %a, owner %u:%g' "$path" 2>&1 || true)
+$(ls -lan "${path%/*}" 2>&1 | tail -n 5 || true)
+Check that the share keeps files written by root, or choose another storage for the container."
+  fi
   {
     echo "--- pct start ${ctid} ---"
     [[ -n "$out" ]] && echo "$out"

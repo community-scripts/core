@@ -101,5 +101,22 @@ expect "one that came up on the second start is stopped again" 1 "$(grep -c '^st
 out="$(run_helper "storage 'nas' is not online")"
 expect "a start pct explains itself is not repeated" 0 "$(grep -c '^start ' "$PCT_CALLS")"
 
+# A share that lost the disk: say which storage, and record what is left there.
+pvesm() {
+  case "$1" in
+  path) echo "$TEST_DIR/images/100/vm-100-disk-0.raw" ;;
+  status) printf 'Name Type Status Total\nnas cifs active 1\n' ;;
+  esac
+}
+mkdir -p "$TEST_DIR/images/100"
+: >"$BUILD_LOG"
+out="$(run_helper "volume 'nas:100/vm-100-disk-0.raw' does not exist")"
+expect "a lost disk names the storage and its type" 1 "$(grep -c "gone from storage 'nas' (cifs, active)" <<<"$out")"
+expect "the build log says what stat answers" 1 "$(grep -c 'vm-100-disk-0.raw.*No such file' "$BUILD_LOG")"
+expect "a lost disk does not trip the trap" 0 "$(grep -c TRAPPED <<<"$out")"
+touch "$TEST_DIR/images/100/vm-100-disk-0.raw"
+out="$(run_helper "volume 'nas:100/vm-100-disk-0.raw' does not exist")"
+expect "a disk that showed up late is reported as such" 1 "$(grep -c 'It is back now: 0 bytes' <<<"$out")"
+
 echo "$passed passed, $failed failed"
 ((failed == 0))
