@@ -76,6 +76,15 @@ MOCK_DEPS_RC=1 run
 expect "a missing jq stops the lookup" 100 "$?"
 expect "nothing is fetched without jq" 0 "$(grep -c curl "$CALLS")"
 
+# Three attempts within 0.1 s all hit the same short network gap.
+sleep() { echo "sleep $1" >>"$CALLS"; }
+MOCK_CODE=000 MOCK_RC=7 run
+expect "no connection is reported as such" 7 "$?"
+expect "lookups wait between attempts" "sleep 2 sleep 4" "$(grep '^sleep' "$CALLS" | paste -sd ' ')"
+MOCK_CODE=502 run
+expect "a server error waits too" "sleep 2 sleep 4" "$(grep '^sleep' "$CALLS" | paste -sd ' ')"
+unset -f sleep
+
 # VM scripts load forge.func without system.func.
 (
   unset -f ensure_dependencies
