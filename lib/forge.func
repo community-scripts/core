@@ -1468,9 +1468,13 @@ _forge_stable_filter() {
 # ------------------------------------------------------------------------------
 _forge_curl() {
   local out="${1:?outfile}" code status
+  local -a agent=()
   shift
+  # Codeberg answers 403 to a generic client and asks for a name with a contact.
+  [[ "${*: -1}" == https://codeberg.org/* ]] &&
+    agent=(-A "community-scripts (+https://github.com/community-scripts/core)")
   code="$(curl -sSL --connect-timeout 10 --max-time 60 -w "%{http_code}" \
-    -o "$out" "$@" 2>/dev/null)"
+    "${agent[@]}" -o "$out" "$@" 2>/dev/null)"
   status=$?
   ((status != 0)) && code="000"
   printf '%s' "${code:-000}"
