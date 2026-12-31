@@ -37,6 +37,7 @@ on:
       - "tests/install-script-fetch.sh"
       - "tests/java-memory.sh"
       - "tests/pve-no-ip-facts.sh"
+      - "tests/pve-net-precheck.sh"
       - "tests/apt-lists-lock.sh"
       - "tests/update-config-prompts.sh"
       - "tests/sudo-env.sh"
@@ -153,6 +154,7 @@ on:
       - "tests/install-script-fetch.sh"
       - "tests/java-memory.sh"
       - "tests/pve-no-ip-facts.sh"
+      - "tests/pve-net-precheck.sh"
       - "tests/apt-lists-lock.sh"
       - "tests/update-config-prompts.sh"
       - "tests/sudo-env.sh"
@@ -308,6 +310,9 @@ jobs:
 
       - name: No-IP diagnosis tests
         run: bash tests/pve-no-ip-facts.sh
+
+      - name: Network pre-check tests
+        run: bash tests/pve-net-precheck.sh
 
       - name: A held package lists lock is waited for, not taken for a bad mirror
         run: bash tests/apt-lists-lock.sh

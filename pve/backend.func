@@ -257,6 +257,139 @@ except Exception:
 PROBE
 }
 
+# _pve_arp_probe <bridge> <address> <seconds> - 0 when somebody on the bridge
+# has the address, 1 when nobody answered, 2 could not ask.
+_pve_arp_probe() {
+  command -v python3 >/dev/null 2>&1 && [[ -d "/sys/class/net/$1" ]] || return 2
+  python3 - "$1" "$2" "$3" 2>/dev/null <<'PROBE'
+import socket, struct, sys, time
+try:
+    ifname, target, wait = sys.argv[1], socket.inet_aton(sys.argv[2]), float(sys.argv[3])
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0806))
+    s.bind((ifname, 0x0806))
+    s.settimeout(0.3)
+    mac = s.getsockname()[4]
+    if len(mac) != 6:
+        sys.exit(2)
+    frame = b"\xff" * 6 + mac + struct.pack("!HHHBBH", 0x0806, 1, 0x0800, 6, 4, 1) + mac + bytes(10) + target
+    end = time.time() + wait
+    sent = 0
+    while time.time() < end:
+        if time.time() >= sent + 1:
+            s.send(frame)
+            sent = time.time()
+        try:
+            p = s.recv(128)
+        except socket.timeout:
+            continue
+        if len(p) >= 42 and p[6:12] != mac and p[28:32] == target:
+            sys.exit(0)
+    sys.exit(1)
+except SystemExit:
+    raise
+except Exception:
+    sys.exit(2)
+PROBE
+}
+
+# _pve_net_problem <bridge> - says why a container with these settings would be
+# offline, 1 when nothing is wrong or the host cannot tell. A tagged container
+# sits on another network than the host's side of the bridge.
+_pve_net_problem() {
+  local brg="$1" ip="${NET:-dhcp}" gw="${GATE:-}" rc=0
+  gw="${gw#,gw=}"
+  [[ -z "${VLAN:-}" ]] || return 1
+  if [[ "$ip" == "dhcp" ]]; then
+    # A server on this host never sees what the host itself puts on the bridge.
+    [[ -z "$(ss -Hlun 'sport = :67' 2>/dev/null)" ]] || return 1
+    rc="$(_cs_probe_rc "dhcp-${brg}")" || rc=1
+    [[ "$rc" != "1" ]] && return 1
+    rc=0
+    _pve_dhcp_probe "$brg" 5 >/dev/null || rc=$?
+    ((rc == 1)) || return 1
+    echo "No DHCP server answers on ${brg}"
+    return 0
+  fi
+  validate_ip_address "$ip" && [[ -n "$gw" ]] && validate_gateway_ip "$gw" && ((${ip##*/} < 31)) || return 1
+  if ! validate_gateway_in_subnet "$ip" "$gw"; then
+    return 1
+  fi
+  ip -4 -o addr show 2>/dev/null | grep -qF " ${gw}/" && return 1
+  _pve_arp_probe "$brg" "$gw" 3 || rc=$?
+  ((rc == 1)) || return 1
+  echo "The gateway ${gw} does not answer on ${brg}"
+}
+
+_pve_net_ask_static() {
+  local addr gw
+  addr=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "Static address" \
+    --inputbox "\nIPv4 address with prefix, e.g. 192.168.1.50/24" 10 62 "$([[ "${NET:-}" == */* ]] && echo "$NET")" 3>&1 1>&2 2>&3) || return 1
+  if ! validate_ip_address "$addr"; then
+    whiptail --backtitle "Proxmox VE Helper Scripts" --msgbox "'${addr}' is not an address with prefix." 8 62
+    return 1
+  fi
+  gw="${GATE:-}"
+  gw=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "Static address" \
+    --inputbox "\nGateway for ${addr}" 10 62 "${gw#,gw=}" 3>&1 1>&2 2>&3) || return 1
+  if [[ -z "$gw" ]] || ! validate_gateway_ip "$gw" || ! validate_gateway_in_subnet "$addr" "$gw"; then
+    whiptail --backtitle "Proxmox VE Helper Scripts" --msgbox "'${gw}' is not a gateway in the network of ${addr}." 8 62
+    return 1
+  fi
+  NET="$addr" GATE=",gw=${gw}"
+}
+
+# ------------------------------------------------------------------------------
+# _pve_net_precheck
+#
+# Before anything is created: a container without DHCP or with a dead gateway
+# failed minutes later, at its first package. Changes BRG, NET and GATE to what
+# the user picks; a run nobody watches is told and goes on.
+# ------------------------------------------------------------------------------
+_pve_net_precheck() {
+  local brg why choice b
+  local -a menu bridges
+  while :; do
+    brg="${var_sdn_vnet:-${SDN_VNET:-${BRG:-vmbr0}}}"
+    why="$(_pve_net_problem "$brg")" || return 0
+    msg_warn "$why"
+    if [[ "${PHS_SILENT:-0}" == "1" || "${var_unattended:-}" =~ ^(yes|true|1)$ || ! -t 0 || "${TERM:-dumb}" == "dumb" ]] || ! command -v whiptail &>/dev/null; then
+      return 0
+    fi
+
+    menu=("static" "Enter a static address")
+    [[ "${NET:-dhcp}" == "dhcp" ]] || menu=("static" "Change address or gateway" "dhcp" "Use DHCP")
+    bridges=()
+    if [[ -z "${var_sdn_vnet:-${SDN_VNET:-}}" ]]; then
+      for b in /sys/class/net/*; do
+        b="${b##*/}"
+        case "$b" in "$brg" | fwbr* | docker* | br-* | virbr*) continue ;; esac
+        [[ "$b" == vmbr* || -d "/sys/class/net/${b}/bridge" ]] && bridges+=("$b" " ")
+      done
+      ((${#bridges[@]})) && menu+=("bridge" "Use another bridge")
+    fi
+    menu+=("retry" "Check again" "continue" "Continue anyway")
+
+    choice=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "Network" --cancel-button "Exit" --menu \
+      "\n${why}.\nThe container would be offline and the installation would fail." \
+      18 70 6 "${menu[@]}" 3>&1 1>&2 2>&3) || {
+      post_to_api
+      post_update_to_api "aborted" 118
+      exit_script
+    }
+    case "$choice" in
+    static) _pve_net_ask_static || true ;;
+    dhcp) NET="dhcp" GATE="" ;;
+    bridge)
+      if b=$(whiptail --backtitle "Proxmox VE Helper Scripts" --title "Network bridge" --menu "\nBridge for the container:" 16 58 6 "${bridges[@]}" 3>&1 1>&2 2>&3); then
+        BRG="$b"
+      fi
+      ;;
+    retry) _cs_probe_drop "dhcp-${brg}" ;;
+    *) return 0 ;;
+    esac
+  done
+}
+
 # _pve_dhcp_absent <ctid> - the container asks for DHCP on an untagged bridge
 # and no server answers there. Anything it cannot tell reads as "not absent".
 _pve_dhcp_absent() {
@@ -719,6 +852,8 @@ build_container() {
   #  if [ "$VERBOSE" == "yes" ]; then set -x; fi
 
   lxc_os_support_check
+
+  _pve_net_precheck
 
   NET_STRING="-net0 name=eth0,bridge=${BRG:-vmbr0}"
   if [[ -n "${var_sdn_vnet:-${SDN_VNET:-}}" ]]; then
