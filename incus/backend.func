@@ -1018,6 +1018,7 @@ _incus_ct_net_facts() {
   last="$(grep -iE '^(E|Err|W):.*(resolv|connect|fetch|unreachable|timed out)' "${1:-/dev/null}" 2>/dev/null | tail -n 1 | cut -c1-200)" || last=""
   [[ -n "$last" ]] || last="$(grep -E '^(E|Err):' "${1:-/dev/null}" 2>/dev/null | tail -n 1 | cut -c1-200)" || last=""
   [[ -z "$last" ]] || msg_custom "ℹ️" "${YW}" "${last}"
+  ((rc == 0)) || export ERROR_ORIGIN="environment"
   return $rc
 }
 

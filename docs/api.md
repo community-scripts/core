@@ -38,6 +38,7 @@ change with `_cs_probe_drop`. Guest IDs are checked against the configs under
 | `error_message` | The first `msg_error` of the failing step. Empty when the engine printed none; the server then picks a line from the trace. |
 | `error_step` | The last `msg_info` text, or `after <msg_ok text>` between steps. |
 | `error_phase` | `host` or `container`. |
+| `error_origin` | `environment` (the host or its network), `input` (a setting that was missing or refused) or `script`. The first two only where the engine found it out itself: by the exit code (`error_origin` in `exitcodes.func`), or because the place that diagnosed it set `ERROR_ORIGIN`. |
 | `failed_command`, `failed_line`, `failed_function` | The command that failed. A helper's `return N` is replaced by the call on that line, and a `silent()` failure a helper passed up keeps its own command. |
 | `error` | `exit_code=N \| <explanation>[ \| step: …][ \| in …][ \| at line L: …]`, then `---` and the failing command's output, or the failing step's log lines, with package and download progress removed. |
 

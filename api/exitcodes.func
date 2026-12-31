@@ -265,3 +265,23 @@ categorize_error() {
   esac
 }
 
+# error_origin <code> [phase] - environment: the host or its network, input: a
+# setting that was missing or refused, script: everything else. Only what the
+# engine found out itself counts; ERROR_ORIGIN is set where it did.
+error_origin() {
+  if [[ -n "${ERROR_ORIGIN:-}" ]]; then
+    echo "$ERROR_ORIGIN"
+    return 0
+  fi
+  case "$1" in
+  64) echo "input"; return 0 ;;
+  236) echo "environment"; return 0 ;;
+  esac
+  # The other codes only mean this when the host exits with them.
+  [[ "${2:-host}" == "container" ]] && { echo "script"; return 0; }
+  case "$1" in
+  105 | 106 | 107 | 108 | 116 | 118 | 119 | 120 | 210 | 212 | 213 | 214 | 217 | 219 | 224 | 228 | 229 | 231) echo "environment" ;;
+  205 | 206 | 207) echo "input" ;;
+  *) echo "script" ;;
+  esac
+}
