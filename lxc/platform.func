@@ -9,7 +9,7 @@
 # Detects whether scripts run on a Proxmox VE host, an Incus host, or inside
 # a container (update mode). Used by build.func to load the correct backend.
 #
-# Override: export LXC_PLATFORM=pve|incus|incus-container|container
+# Override: export LXC_PLATFORM=pve|incus|incus-container|truenas|container
 #
 # ==============================================================================
 
@@ -68,6 +68,13 @@ detect_lxc_platform() {
     return
   fi
 
+  # midclt alone is every TrueNAS; whether this one has containers is for the
+  # backend to say, with a message, instead of updating the host as a container.
+  if command -v midclt &>/dev/null && [[ -r /etc/version ]]; then
+    echo "truenas"
+    return
+  fi
+
   # `incus info` needs a running daemon AND group membership, neither of which
   # a non-root operator is guaranteed. On-disk state settles it either way.
   local bin
@@ -95,6 +102,10 @@ is_incus_container() {
   [[ "$(detect_lxc_platform)" == "incus-container" ]]
 }
 
+is_truenas_host() {
+  [[ "$(detect_lxc_platform)" == "truenas" ]]
+}
+
 # Writable state directory for defaults/diagnostics.
 # Root (or writable /usr/local) → /usr/local/community-scripts
 # Non-root Incus users → ~/.config/community-scripts
@@ -106,8 +117,8 @@ community_scripts_dir() {
   fi
 
   local system_dir="/usr/local/community-scripts"
-  if [[ "$(id -u)" -eq 0 ]]; then
-    mkdir -p "$system_dir" 2>/dev/null || true
+  # /usr is read-only on TrueNAS, for root too.
+  if [[ "$(id -u)" -eq 0 ]] && mkdir -p "$system_dir" 2>/dev/null && [[ -w "$system_dir" ]]; then
     echo "$system_dir"
     return 0
   fi
