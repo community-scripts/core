@@ -29,6 +29,7 @@ apt_conffile_guard
 expect "ucf keeps the changed file" 1 "$(bash -c 'echo "${UCF_FORCE_CONFFOLD:-}"')"
 expect "debconf does not open a dialog" noninteractive "$(bash -c 'echo "${DEBIAN_FRONTEND:-}"')"
 expect "dpkg keeps the changed file" 1 "$(grep -c -- '--force-confold' "$APT_CONFIG")"
+expect "apt waits for another package manager" 1 "$(grep -c '^DPkg::Lock::Timeout "300";$' "$APT_CONFIG")"
 
 touch "$_CS_CONFFILE_ROOT/php/8.4/cli/php.ini.ucf-dist"
 report="$(apt_conffile_report 2>&1)"

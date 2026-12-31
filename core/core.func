@@ -2776,7 +2776,8 @@ apt_conffile_guard() {
 
   local conf
   conf="$(mktemp 2>/dev/null)" || return 0
-  printf 'Dpkg::Options { "--force-confdef"; "--force-confold"; };\n' >"$conf" 2>/dev/null || {
+  # apt-get gives up at once when unattended-upgrades or a second apt holds dpkg.
+  printf 'Dpkg::Options { "--force-confdef"; "--force-confold"; };\nDPkg::Lock::Timeout "300";\n' >"$conf" 2>/dev/null || {
     rm -f "$conf"
     return 0
   }
