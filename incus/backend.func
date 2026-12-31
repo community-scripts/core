@@ -1156,6 +1156,12 @@ _incus_wait_for_detached_install() {
   done
 }
 
+_incus_last_start() {
+  local pattern
+  printf -v pattern '^%s$' "$CT_NAME"
+  LC_ALL=C incus list "$pattern" --format yaml 2>/dev/null | sed -n 's/^  last_used_at: //p'
+}
+
 _incus_push_functions_and_run_install() {
   # Sets INCUS_LAST_INSTALL_EXIT (do not capture stdout — msg_* writes there).
   INCUS_LAST_INSTALL_EXIT=0
@@ -1226,6 +1232,8 @@ mkfifo ${_base}.in" >>"${LOGFILE:-$INCUS_BUILD_LOG}" 2>&1
   # A writer has to hold the fifo open before the install opens it to read.
   incus exec "${CT_NAME}" -- sh -c "cat >${_base}.in" &
   local _feeder=$!
+  local _started _started_now
+  _started="$(_incus_last_start)"
   incus exec "${CT_NAME}" -- bash "${_base}.run" "${_base}" >/dev/null 2>&1
 
   incus exec "${CT_NAME}" -- bash "${_base}.watch" "${_base}" 2>&1 |
@@ -1257,6 +1265,9 @@ mkfifo ${_base}.in" >>"${LOGFILE:-$INCUS_BUILD_LOG}" 2>&1
   if [[ "$install_exit_code" -eq 0 && -n "${SESSION_ID:-}" ]]; then
     if incus_ct_exec test -f "/root/.install-${SESSION_ID}.done" 2>/dev/null; then
       incus_ct_exec rm -f "/root/.install-${SESSION_ID}.done" 2>/dev/null || true
+    elif _started_now="$(_incus_last_start)" && [[ -n "$_started" && -n "$_started_now" && "$_started_now" != "$_started" ]]; then
+      msg_warn "Container ${CT_NAME} was restarted during its setup, which ended the install"
+      install_exit_code=143
     else
       msg_error "Install script stopped before it finished - nothing reported it"
       [[ "${_CS_HANGUP:-}" == "1" ]] && msg_custom "ℹ️" "${YW}" "The console was closed; the install ran on detached, so look at its log for the reason"

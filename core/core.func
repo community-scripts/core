@@ -1557,9 +1557,10 @@ fatal() {
 # - Exits with default exit code
 # ------------------------------------------------------------------------------
 exit_script() {
-  _cs_clear
-  echo -e "\n${CROSS}${RD}User exited script${CL}\n"
-  exit
+  # On a closed console the echo fails, and its status made this a failed run.
+  _cs_clear || true
+  echo -e "\n${CROSS}${RD}User exited script${CL}\n" 2>/dev/null || true
+  exit 0
 }
 
 # ------------------------------------------------------------------------------

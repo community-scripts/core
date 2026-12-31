@@ -315,7 +315,10 @@ _bootstrap_die() {
     echo "FATAL: $msg" >&2
   fi
   # core.func is not loaded yet, so nothing else writes the log the host collects
-  [[ -n "${INSTALL_LOG:-}" ]] && echo "[ERROR] $msg" >>"$INSTALL_LOG" 2>/dev/null
+  if [[ -n "${INSTALL_LOG:-}" ]]; then
+    echo "[ERROR] $msg" >>"$INSTALL_LOG" 2>/dev/null
+    [[ "$INSTALL_LOG" == *.install-*.log ]] && echo 115 >"${INSTALL_LOG%.log}.failed" 2>/dev/null
+  fi
   exit 115
 }
 
@@ -334,6 +337,12 @@ _bootstrap_source() {
 }
 
 _bootstrap() {
+  # Nothing handles SIGHUP before catch_errors, and a console closed while curl
+  # was still being installed ended the run without a marker.
+  local _had_tty=0
+  [[ -t 1 ]] && _had_tty=1
+  trap '' HUP
+
   # Minimal bootstrap to get curl installed
   if ! command -v curl &>/dev/null; then
     printf "\r\e[2K%b" '\033[93m Setup Source \033[m' >&2
@@ -405,6 +414,9 @@ _bootstrap() {
   fi
   load_functions
   catch_errors
+  if ((_had_tty)) && [[ ! -t 1 && "${_CS_HANGUP:-}" != "1" ]]; then
+    on_hangup
+  fi
 
   get_lxc_ip
 }

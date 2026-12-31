@@ -920,8 +920,8 @@ ssh_check() {
 exit_script() {
   # No screen clear: it wiped the line explaining why we stopped. Most callers
   # are validation failures, so they can pass their own reason.
-  echo -e "\n${CROSS}${RD}${1:-User exited script}${CL}\n"
-  exit
+  echo -e "\n${CROSS}${RD}${1:-User exited script}${CL}\n" 2>/dev/null || true
+  exit 0
 }
 
 sanitize_vm_hostname() {
