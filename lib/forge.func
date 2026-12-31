@@ -1839,6 +1839,10 @@ _forge_release_json() {
       continue
     fi
 
+    if ((attempt < ${#timeouts[@]})) && [[ "$code" == "000" || "$code" == 5* ]]; then
+      sleep "$delay"
+      delay=$((delay * 2))
+    fi
     attempt=$((attempt + 1))
   done
 
