@@ -125,8 +125,9 @@ ssh_check() { :; }
 exit_script() {
   # No screen clear: it wiped the line explaining why we stopped. Callers that
   # are validation failures can pass their own reason.
-  echo -e "\n${CROSS}${RD}${1:-User exited script}${CL}\n"
-  exit 1
+  echo -e "\n${CROSS}${RD}${1:-User exited script}${CL}\n" 2>/dev/null || true
+  [[ -n "${1:-}" ]] && exit 1
+  exit 0
 }
 
 # One call for provisioning, whichever engine is underneath. Both wizards fill

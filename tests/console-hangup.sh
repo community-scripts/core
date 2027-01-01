@@ -8,7 +8,7 @@ set -uo pipefail
 CORE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 eval "$(awk '/^(silent|_cs_shield_hangup|_cs_reattach_output|on_hup_keepalive)[(][)] [{]/,/^}/' "$CORE_DIR/core/core.func")"
 eval "$(awk '/^(on_hangup|on_exit|_eh_quiet_spinner)[(][)] [{]/,/^}/' "$CORE_DIR/core/error_handler.func")"
-eval "$(awk '/^(_pve_wait_for_detached_install|_pve_ct_stopped_by|_pve_ct_gone_during_setup)[(][)] [{]/,/^}/' "$CORE_DIR/pve/backend.func")"
+eval "$(awk '/^(_pve_wait_for_detached_install|_pve_ct_stopped_by|_pve_ct_gone_during_setup|_pve_ct_restarted)[(][)] [{]/,/^}/' "$CORE_DIR/pve/backend.func")"
 
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$TEST_DIR"' EXIT
@@ -100,7 +100,7 @@ pct() {
     true) ((!${ATTACH_FAILS:-0})) ;;
     test) [[ -f "${TEST_DIR}${3}" ]] ;;
     cat) cat "${TEST_DIR}${2}" 2>/dev/null ;;
-    kill) command kill "$2" "$3" 2>/dev/null ;;
+    sh) [[ "$3" == "kill -0 "* ]] && eval "$3" 2>/dev/null ;;
     esac
     ;;
   esac
@@ -123,8 +123,21 @@ expect "no marker before the timeout" 124 "$?"
 
 kill "$worker" 2>/dev/null
 wait "$worker" 2>/dev/null
+pvenode() { printf '%s' "${MOCK_TASKS_JSON:-[]}"; }
+lxc-info() { echo 4242; }
+ps() { echo "${INIT_AGE:-600}"; }
+_CS_INSTALL_STARTED=$(($(date +%s) - 300))
 _pve_wait_for_detached_install >/dev/null
 expect "a process gone without a marker is reported as such" 199 "$?"
+out="$(INIT_AGE=10 _pve_wait_for_detached_install)"
+expect "a container restarted from inside ends the wait as an abort" 143 "$?"
+expect "and says so" 1 "$(grep -c 'a restart from inside the container ended it' <<<"$out")"
+MOCK_TASKS_JSON='[{"upid":"UPID:pve:00034660:021098C2:6AE99CC6:vzreboot:100:root@pam:"}]'
+out="$(_pve_wait_for_detached_install)"
+expect "so does one rebooted from outside" 143 "$?"
+expect "and names who did it" 1 "$(grep -c 'vzreboot by root@pam ended it' <<<"$out")"
+unset MOCK_TASKS_JSON _CS_INSTALL_STARTED
+unset -f pvenode lxc-info ps
 
 sleep 30 &
 worker=$!
@@ -280,6 +293,13 @@ expect "and ran to the end" 1 "$(grep -c shielded "$LOG")"
 unshielded_rc=0
 { sh -c 'kill -HUP $$; echo unshielded' >/dev/null 2>&1 || unshielded_rc=$?; } 2>/dev/null
 expect "without the shield the same command dies" 129 "$unshielded_rc"
+
+# A dialog that died with the console leads to exit_script, whose echo fails too.
+_cs_clear() { :; }
+for f in core/core.func pve/vm-core.func incus/vm-core.func; do
+  (eval "$(awk '/^exit_script[(][)] [{]/,/^}/' "$CORE_DIR/$f")"; exit_script) >/dev/full 2>&1
+  expect "leaving at a prompt on a dead console is not a failure (${f})" 0 "$?"
+done
 
 echo "$passed passed, $failed failed"
 ((failed == 0))

@@ -436,6 +436,15 @@ _pve_fetch_install_script() {
   return 115
 }
 
+# Init is younger than the install, or on its way out.
+_pve_ct_restarted() {
+  local init age
+  [[ "$(pct exec "$CTID" -- cat /proc/1/cmdline 2>/dev/null | tr '\0' ' ')" == *systemd-shutdown* ]] && return 0
+  init="$(lxc-info -n "$CTID" -p -H 2>/dev/null | tr -d '[:space:]')"
+  age="$(ps -o etimes= -p "${init:-0}" 2>/dev/null | tr -d '[:space:]')"
+  [[ "$age" =~ ^[0-9]+$ && -n "${_CS_INSTALL_STARTED:-}" ]] && (($(date +%s) - age > _CS_INSTALL_STARTED + 1))
+}
+
 # ------------------------------------------------------------------------------
 # _pve_wait_for_detached_install
 #
@@ -470,13 +479,23 @@ _pve_wait_for_detached_install() {
       return 199
     fi
     pid="$(pct exec "$CTID" -- cat "${base}.pid" 2>/dev/null | tr -d '[:space:]')"
-    if [[ "$pid" =~ ^[0-9]+$ ]] && ! pct exec "$CTID" -- kill -0 "$pid" 2>/dev/null; then
-      # It may have written its marker between the checks above and exiting.
-      pct exec "$CTID" -- test -f "${base}.failed" 2>/dev/null && return 1
-      pct exec "$CTID" -- test -f "${base}.done" 2>/dev/null && return 0
-      echo "[WARN] Install process ${pid} is gone without reporting; processes left in the container:"
-      pct exec "$CTID" -- ps -eo pid,ppid,stat,etime,cmd 2>/dev/null | head -n 40
-      return 199
+    # The shell's own kill: some images ship no procps.
+    if [[ "$pid" =~ ^[0-9]+$ ]] && ! pct exec "$CTID" -- sh -c "kill -0 $pid" 2>/dev/null; then
+      _pve_ct_gone_during_setup && return "$_CS_SETUP_GONE_RC"
+      if ! pct exec "$CTID" -- sh -c "kill -0 $pid" 2>/dev/null; then
+        # It may have written its marker between the checks above and exiting.
+        pct exec "$CTID" -- test -f "${base}.failed" 2>/dev/null && return 1
+        pct exec "$CTID" -- test -f "${base}.done" 2>/dev/null && return 0
+        stopped_by="$(_pve_ct_stopped_by)"
+        [[ -n "$stopped_by" ]] || ! _pve_ct_restarted || stopped_by="a restart from inside the container"
+        if [[ -n "$stopped_by" ]]; then
+          echo "[INFO] The install did not fail: ${stopped_by} ended it"
+          return 143
+        fi
+        echo "[WARN] Install process ${pid} is gone without reporting; processes left in the container:"
+        pct exec "$CTID" -- sh -c 'ps -eo pid,ppid,stat,etime,cmd 2>/dev/null || ps' 2>/dev/null | head -n 40
+        return 199
+      fi
     fi
     if ((waited >= limit)); then
       echo "[WARN] Gave up waiting after ${waited}s"
