@@ -174,6 +174,7 @@ _pve_ct_net_facts() {
   last="$(grep -iE '^(E|Err|W|WARNING|ERROR):.*(resolv|connect|fetch|unreachable|timed out|DNS|TLS|network)' "${1:-/dev/null}" 2>/dev/null | tail -n 1 | cut -c1-200)" || last=""
   [[ -n "$last" ]] || last="$(grep -E '^(E|Err|ERROR):' "${1:-/dev/null}" 2>/dev/null | tail -n 1 | cut -c1-200)" || last=""
   [[ -z "$last" ]] || msg_custom "ℹ️" "${YW}" "${last}"
+  ((rc == 0)) || export ERROR_ORIGIN="environment"
   return $rc
 }
 
@@ -538,17 +539,17 @@ _template_download_failed() {
   [[ -n "$last" ]] && msg_custom "ℹ️" "${YW}" "pveam: ${last}"
   if grep -qi 'no space left' <<<"$out"; then
     msg_custom "🔧" "${YW}" "Free up space on storage '${TEMPLATE_STORAGE}', then retry."
-    export ERROR_CATEGORY_OVERRIDE="storage"
+    export ERROR_CATEGORY_OVERRIDE="storage" ERROR_ORIGIN="environment"
   elif grep -q '^http_proxy:' /etc/pve/datacenter.cfg 2>/dev/null; then
     msg_custom "🔧" "${YW}" "Downloads go through the HTTP proxy set in Datacenter → Options; check that it is reachable."
     export ERROR_CATEGORY_OVERRIDE="network"
   elif ! getent hosts "$host" &>/dev/null; then
     msg_custom "🔧" "${YW}" "This host cannot resolve ${host}: check its DNS servers (node → System → DNS)."
-    export ERROR_CATEGORY_OVERRIDE="network"
+    export ERROR_CATEGORY_OVERRIDE="network" ERROR_ORIGIN="environment"
   elif grep -qiE 'unreachable|timed out|connection refused|name resolution|unable to resolve|interrupted by signal' <<<"$out" ||
     ! curl -fsI --connect-timeout 10 --max-time 20 -o /dev/null "http://${host}/images/system/"; then
     msg_custom "🔧" "${YW}" "This host cannot reliably reach ${host}: check its gateway, firewall and connection."
-    export ERROR_CATEGORY_OVERRIDE="network"
+    export ERROR_CATEGORY_OVERRIDE="network" ERROR_ORIGIN="environment"
   else
     msg_custom "🔧" "${YW}" "Try it by hand: pveam download ${TEMPLATE_STORAGE} ${TEMPLATE}"
   fi
@@ -729,6 +730,7 @@ build_container() {
   if [[ ! -e "/sys/class/net/${_bridge}" ]]; then
     msg_error "Network bridge '${_bridge}' does not exist on this node"
     msg_custom "🔧" "${YW}" "Bridges here: $(cd /sys/class/net && ls -d -- */bridge 2>/dev/null | cut -d/ -f1 | tr '\n' ' ')- pick one in Advanced settings or set var_brg."
+    export ERROR_ORIGIN="input"
     exit 208
   fi
 
@@ -2876,6 +2878,7 @@ validate_ct_settings() {
     echo -e "${TAB}- ${p}"
   done
   msg_custom "🔧" "${YW}" "Fix them in the advanced settings or in the defaults file they came from, then retry."
+  export ERROR_ORIGIN="input"
   exit 208
 }
 

@@ -138,6 +138,7 @@ ensure_storage_selection_for_vars_file
 ensure_tput
 ensure_whiptail
 error_handler
+error_origin
 exit_script
 explain_exit_code
 fatal

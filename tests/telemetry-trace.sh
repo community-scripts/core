@@ -35,7 +35,7 @@ json_field() {
 reset() {
   : >"$LOG"
   rm -f "$SENT" "$TEST_DIR"/*.errinfo
-  unset TELEMETRY_ERRINFO FAILED_COMMAND FAILED_LINE FAILED_FUNCTION CS_STEP CS_STEP_DONE CS_ERROR_MSG ERROR_CATEGORY_OVERRIDE
+  unset TELEMETRY_ERRINFO FAILED_COMMAND FAILED_LINE FAILED_FUNCTION CS_STEP CS_STEP_DONE CS_ERROR_MSG ERROR_CATEGORY_OVERRIDE ERROR_ORIGIN
   unset TM_ERR_CODE TM_ERR_EXPLANATION _TM_TOOL_REPORTED
   POST_TO_API_DONE=true POST_UPDATE_DONE=false
 }
@@ -91,6 +91,7 @@ expect "the container's message wins over the host's" "Failed to download uv fro
 expect "the container's step" "Setup uv" "$(json_field "$SENT" error_step)"
 expect "phase" container "$(json_field "$SENT" error_phase)"
 expect "failed command" setup_uv "$(json_field "$SENT" failed_command)"
+expect "a failure in the container is the script's" script "$(json_field "$SENT" error_origin)"
 expect "payload version" 3 "$(json_field "$SENT" payload_version)"
 expect "header" "exit_code=7 | setup_uv exited with status 7 | step: Setup uv | at line 24: setup_uv" "$(json_field "$SENT" error | head -n1)"
 
@@ -104,6 +105,23 @@ expect "mismatched capture ignored" 209 "$(json_field "$SENT" exit_code)"
 expect "host message" "Container creation failed" "$(json_field "$SENT" error_message)"
 expect "host phase" host "$(json_field "$SENT" error_phase)"
 expect "step output instead" 1 "$(json_field "$SENT" error | grep -c 'storage full')"
+
+# --- whose failure it was ---
+for pair in 118:environment 119:environment 214:environment 236:environment 64:input 206:input 209:script 1:script; do
+  reset
+  post_update_to_api failed "${pair%%:*}"
+  expect "origin of exit ${pair%%:*}" "${pair##*:}" "$(json_field "$SENT" error_origin)"
+done
+expect "a host code from inside the container says nothing about the host" script "$(error_origin 214 container)"
+reset
+ERROR_ORIGIN=environment
+post_update_to_api failed 7
+expect "what the engine diagnosed wins over the code" environment "$(json_field "$SENT" error_origin)"
+telemetry_new_attempt
+expect "a new attempt starts without it" script "$(error_origin 7)"
+reset
+post_update_to_api aborted 118
+expect "an abort has no origin" "" "$(json_field "$SENT" error_origin)"
 
 # --- status mapping ---
 reset

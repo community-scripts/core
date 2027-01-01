@@ -120,10 +120,11 @@ _tm_payload() {
   fi
 
   local error_json="" error_category="" error_message="" error_step="" error_phase="" failed_function=""
-  local failed_command="" failed_line=0
+  local failed_command="" failed_line=0 error_origin=""
   if [[ -n "$error_raw" ]]; then
     error_json=$(json_escape "$error_raw")
     error_category=$(categorize_error "$exit_code" "${TM_ERR_COMMAND:-${FAILED_COMMAND:-}}")
+    [[ "$status" == "failed" ]] && error_origin=$(error_origin "$exit_code" "${TM_ERR_PHASE:-}")
     error_step=$(json_escape "${TM_ERR_STEP:-}")
     if [[ "$status" != "aborted" ]]; then
       error_message=$(json_escape "${TM_ERR_MESSAGE:-}")
@@ -166,6 +167,7 @@ _tm_payload() {
     "exit_code": ${exit_code},
     "error": "${error_json}",
     "error_category": "${error_category}",
+    "error_origin": "${error_origin}",
     "error_message": "${error_message}",
     "error_step": "${error_step}",
     "error_phase": "${error_phase}",
@@ -432,7 +434,7 @@ telemetry_new_attempt() {
   EXECUTION_ID="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo "${RANDOM_UUID}-r$RANDOM")"
   POST_TO_API_DONE=false
   POST_UPDATE_DONE=false
-  unset FAILED_COMMAND FAILED_LINE FAILED_FUNCTION ERROR_CATEGORY_OVERRIDE TELEMETRY_ERRINFO CS_ERROR_MSG
+  unset FAILED_COMMAND FAILED_LINE FAILED_FUNCTION ERROR_CATEGORY_OVERRIDE ERROR_ORIGIN TELEMETRY_ERRINFO CS_ERROR_MSG
   unset TM_ERR_CODE TM_ERR_COMMAND TM_ERR_LINE TM_ERR_FUNCTION TM_ERR_STEP TM_ERR_MESSAGE TM_ERR_PHASE TM_ERR_OUTPUT TM_ERR_EXPLANATION
   export EXECUTION_ID
 }

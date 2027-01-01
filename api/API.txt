@@ -26,6 +26,7 @@ detect_gpu
 detect_ram
 detect_repo_source
 devscripts_telemetry
+error_origin
 explain_exit_code
 get_error_log
 get_install_duration

@@ -34,6 +34,7 @@ pct() {
   esac
 }
 facts() {
+  unset ERROR_ORIGIN
   : >"$TEST_DIR/out"
   : >"$TEST_DIR/asked"
   CTID=100 _pve_ct_net_facts "$TEST_DIR/log"
@@ -44,12 +45,14 @@ facts() {
 GW=192.168.1.1 DNS="192.168.1.1 1.1.1.1" GW_RC=0 OUT_RC=0 DNS_RC=0 var_os=debian
 facts
 expect "a container that reaches everything: no code of its own" 0 "$rc"
+expect "nor an origin" "" "${ERROR_ORIGIN:-}"
 expect "gateway and resolvers are named" "WARN Container network: gateway 192.168.1.1, DNS 192.168.1.1 1.1.1.1" "$(cat "$TEST_DIR/out")"
 expect "debian asks for its mirror" deb.debian.org "$(cat "$TEST_DIR/asked")"
 
 OUT_RC=1
 facts
 expect "no connection out is a connect failure" 7 "$rc"
+expect "of the environment" environment "${ERROR_ORIGIN:-}"
 expect "and is said" 1 "$(grep -c 'has no connection out' "$TEST_DIR/out")"
 expect "names are not asked for then" "" "$(cat "$TEST_DIR/asked")"
 
