@@ -57,6 +57,7 @@ on:
       - "tests/upgrade-source-reachable.sh"
       - "tests/nodejs-npm-restore.sh"
       - "tests/forge-connection.sh"
+      - "tests/network-check-proxy.sh"
       - "tests/failed-command-output.sh"
       - "tests/failed-command-source-line.sh"
       - "tests/stale-silent-record.sh"
@@ -173,6 +174,7 @@ on:
       - "tests/upgrade-source-reachable.sh"
       - "tests/nodejs-npm-restore.sh"
       - "tests/forge-connection.sh"
+      - "tests/network-check-proxy.sh"
       - "tests/failed-command-output.sh"
       - "tests/failed-command-source-line.sh"
       - "tests/stale-silent-record.sh"
@@ -373,6 +375,8 @@ jobs:
 
       - name: Forge connection diagnosis tests
         run: bash tests/forge-connection.sh
+      - name: Proxy-aware network check tests
+        run: bash tests/network-check-proxy.sh
 
       - name: Failed command output tests
         run: bash tests/failed-command-output.sh
