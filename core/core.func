@@ -2856,6 +2856,7 @@ on_hup_keepalive() {
     on_hangup
     return
   fi
+  trap '' HUP
   stop_spinner
   # The next write to the dead terminal failed with EIO and ended the tool.
   local log
