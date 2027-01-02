@@ -384,42 +384,6 @@ incus_log_section() {
 }
 
 # ------------------------------------------------------------------------------
-# incus_silent()
-#
-# - Executes command with output redirected to active log file
-# - On error: displays last 20 lines of log and exits with original exit code
-# ------------------------------------------------------------------------------
-incus_silent() {
-  local cmd="$*"
-  local caller_line="${BASH_LINENO[0]:-unknown}"
-  local logfile="$(get_active_incus_logfile)"
-
-  set +Eeuo pipefail
-  trap - ERR
-
-  "$@" >>"$logfile" 2>&1
-  local rc=$?
-
-  set -Eeuo pipefail
-  trap 'incus_error_handler' ERR
-
-  if [[ $rc -ne 0 ]]; then
-    printf "\e[?25h"
-    incus_msg_error "in line ${caller_line}: exit code ${rc}"
-    incus_msg_custom "→" "${YWB}" "${cmd}"
-
-    if [[ -s "$logfile" ]]; then
-      echo -e "\n${TAB}--- Last 20 lines of log ---"
-      tail -n 20 "$logfile"
-      echo -e "${TAB}-----------------------------------"
-      echo -e "${TAB}📋 Full log: ${logfile}\n"
-    fi
-
-    exit "$rc"
-  fi
-}
-
-# ------------------------------------------------------------------------------
 # incus_spinner() / incus_stop_spinner()
 #
 # - Animated spinner for long-running operations
@@ -931,9 +895,23 @@ incus_ensure_profile_loaded() {
 # ------------------------------------------------------------------------------
 incus_error_handler() {
   local exit_code=$?
-  local line_no=${1:-${BASH_LINENO[0]:-unknown}}
+  local line_no=${1:-${BASH_LINENO[0]:-unknown}} logfile
+  logfile="$(get_active_incus_logfile)"
+  if [[ -n "${_SILENT_FAILED_RC:-}" ]] &&
+    [[ "${_SILENT_FAILED_LINE:-}" == "$line_no" || "$BASH_COMMAND" =~ ^(return|exit)([[:space:]]|$) ]]; then
+    printf "\e[?25h"
+    incus_msg_error "in line ${_SILENT_FAILED_LINE}: exit code ${exit_code}"
+    incus_msg_custom "→" "${YWB}" "${_SILENT_FAILED_CMD}"
+    if [[ -s "$logfile" ]]; then
+      echo -e "\n${TAB}--- Last 20 lines of log ---"
+      tail -n 20 "$logfile"
+      echo -e "${TAB}-----------------------------------"
+      echo -e "${TAB}📋 Full log: ${logfile}\n"
+    fi
+    exit "$exit_code"
+  fi
   incus_msg_error "Unexpected error at line $line_no (exit code: $exit_code)"
-  incus_msg_custom "→" "${YWB}" "Check log: $(get_active_incus_logfile)"
+  incus_msg_custom "→" "${YWB}" "Check log: ${logfile}"
   exit "$exit_code"
 }
 
@@ -970,7 +948,6 @@ incus_install_compat_aliases() {
   eval 'msg_custom() { incus_msg_custom "$@"; }'
   eval 'msg_debug() { incus_msg_debug "$@"; }'
   eval 'msg_dev() { incus_msg_dev "$@"; }'
-  eval 'silent() { incus_silent "$@"; }'
   eval 'log_msg() { incus_log_msg "$@"; }'
   eval 'get_active_logfile() { get_active_incus_logfile; }'
   eval 'ensure_profile_loaded() { incus_ensure_profile_loaded; }'
