@@ -124,7 +124,7 @@ _tm_payload() {
   if [[ -n "$error_raw" ]]; then
     error_json=$(json_escape "$error_raw")
     error_category=$(categorize_error "$exit_code" "${TM_ERR_COMMAND:-${FAILED_COMMAND:-}}")
-    [[ "$status" == "failed" ]] && error_origin=$(error_origin "$exit_code" "${TM_ERR_PHASE:-}")
+    [[ "$status" == "failed" ]] && error_origin=$(error_origin "$exit_code" "${TM_ERR_PHASE:-}" "$error_raw")
     error_step=$(json_escape "${TM_ERR_STEP:-}")
     if [[ "$status" != "aborted" ]]; then
       error_message=$(json_escape "${TM_ERR_MESSAGE:-}")

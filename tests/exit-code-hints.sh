@@ -80,6 +80,13 @@ printf '%s\n' '[OK] Git DNS: github.com:(ok)' '[ERROR] in line 34: exit code 1' 
 _eh_hint_from_log "$LOG"
 expect "the network check line raises no hint" 0 "$(wc -l <"$WARN" | tr -d ' ')"
 
+# npm reports a full disk next to fetch errors, and apt next to broken packages.
+: >"$WARN"
+printf '%s\n' 'E: Failed to fetch http://deb.debian.org/x' 'dpkg: dependency problems' 'npm warn tar TAR_ENTRY_ERROR ENOSPC: no space left on device, write' >"$LOG"
+_eh_hint_from_log "$LOG"
+expect "a full disk wins over network and apt" 1 "$(grep -c 'Disk space exhausted' "$WARN")"
+expect "and is the only cause named" 0 "$(grep -cE 'Network|dependency conflict' "$WARN")"
+
 # The host classifies the combined log itself; a bare DNS used to match the network check line.
 expect "pve host grep no longer matches the word DNS alone" 0 "$(grep -c 'resolve|DNS|' "$CORE_DIR/pve/backend.func")"
 expect "incus host grep no longer matches the word DNS alone" 0 "$(grep -c 'resolve|DNS|' "$CORE_DIR/incus/backend.func")"

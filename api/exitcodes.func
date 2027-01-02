@@ -265,9 +265,23 @@ categorize_error() {
   esac
 }
 
-# error_origin <code> [phase] - environment: the host or its network, input: a
-# setting that was missing or refused, script: everything else. Only what the
-# engine found out itself counts; ERROR_ORIGIN is set where it did.
+# _log_names_environment <trace> - true when its last lines name a dead network
+# or a full disk. A container disk of at least the app's default that fills up
+# is the script's fault.
+_log_names_environment() {
+  local last
+  last="$(grep -v '^[[:space:]]*$' <<<"${1:-}" | tail -n 8 | grep -viE 'localhost|127\.0\.0\.1')" || return 1
+  if grep -qiE 'no space left on device|ENOSPC|disk quota exceeded' <<<"$last"; then
+    [[ "${2:-host}" == "container" && "${APP_DEFAULT_DISK:-}" =~ ^[0-9]+$ && "${DISK_SIZE:-}" =~ ^[0-9]+$ ]] &&
+      ((DISK_SIZE >= APP_DEFAULT_DISK)) && return 1
+    return 0
+  fi
+  grep -qiE "could not resolve (host|proxy)|temporary failure (in name resolution|resolving)|name or service not known|unable to resolve host|DNS: transient error|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|ECONNRESET|connection (timed out|reset)|operation timed out|failed to connect to [^ ]+ port|no route to|network is unreachable" <<<"$last"
+}
+
+# error_origin <code> [phase] [trace] - environment: the host, its network or a
+# full disk, input: a setting that was missing or refused, script: everything
+# else. ERROR_ORIGIN is set where the engine diagnosed it.
 error_origin() {
   if [[ -n "${ERROR_ORIGIN:-}" ]]; then
     echo "$ERROR_ORIGIN"
@@ -277,6 +291,7 @@ error_origin() {
   64) echo "input"; return 0 ;;
   236) echo "environment"; return 0 ;;
   esac
+  _log_names_environment "${3:-}" "${2:-host}" && { echo "environment"; return 0; }
   # The other codes only mean this when the host exits with them.
   [[ "${2:-host}" == "container" ]] && { echo "script"; return 0; }
   case "$1" in

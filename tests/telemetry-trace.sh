@@ -91,7 +91,7 @@ expect "the container's message wins over the host's" "Failed to download uv fro
 expect "the container's step" "Setup uv" "$(json_field "$SENT" error_step)"
 expect "phase" container "$(json_field "$SENT" error_phase)"
 expect "failed command" setup_uv "$(json_field "$SENT" failed_command)"
-expect "a failure in the container is the script's" script "$(json_field "$SENT" error_origin)"
+expect "a dead network in the container is not the script's" environment "$(json_field "$SENT" error_origin)"
 expect "payload version" 3 "$(json_field "$SENT" payload_version)"
 expect "header" "exit_code=7 | setup_uv exited with status 7 | step: Setup uv | at line 24: setup_uv" "$(json_field "$SENT" error | head -n1)"
 
@@ -113,6 +113,16 @@ for pair in 118:environment 119:environment 214:environment 236:environment 64:i
   expect "origin of exit ${pair%%:*}" "${pair##*:}" "$(json_field "$SENT" error_origin)"
 done
 expect "a host code from inside the container says nothing about the host" script "$(error_origin 214 container)"
+
+full='npm warn tar TAR_ENTRY_ERROR ENOSPC: no space left on device, write'
+expect "a failed build is the script's" script "$(error_origin 249 container "npm error code ELIFECYCLE")"
+expect "DNS in a build's output" environment "$(error_origin 128 container "fatal: unable to access 'https://github.com/x/': Could not resolve host: github.com")"
+expect "an unreachable mirror" environment "$(error_origin 100 container "E: Temporary failure resolving 'deb.debian.org'")"
+expect "the app's own port is not the network" script "$(error_origin 7 container "curl: (7) Failed to connect to localhost port 8080 after 0 ms")"
+expect "a full host storage" environment "$(error_origin 235 host "zstd: error 70 : No space left on device")"
+expect "a container disk below the default" environment "$(APP_DEFAULT_DISK=10 DISK_SIZE=3 error_origin 249 container "$full")"
+expect "the default disk is too small" script "$(APP_DEFAULT_DISK=20 DISK_SIZE=20 error_origin 105 container "$full")"
+expect "an error that was retried earlier does not count" script "$(error_origin 1 container "$(printf 'Could not resolve host: x\n'; printf 'line %s\n' 1 2 3 4 5 6 7 8)")"
 reset
 ERROR_ORIGIN=environment
 post_update_to_api failed 7
