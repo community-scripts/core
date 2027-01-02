@@ -890,6 +890,8 @@ on_terminate() {
 # is gone would fail with EIO and end the script, hence the redirect.
 # ------------------------------------------------------------------------------
 on_hangup() {
+  # a second HUP inside a $(...) below ends bash with a parse error, exit 2
+  trap '' HUP
   declare -f stop_spinner >/dev/null 2>&1 && { stop_spinner 2>/dev/null || true; }
   local log=""
   declare -f get_active_logfile >/dev/null 2>&1 && log="$(get_active_logfile 2>/dev/null)"

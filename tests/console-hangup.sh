@@ -294,6 +294,17 @@ unshielded_rc=0
 { sh -c 'kill -HUP $$; echo unshielded' >/dev/null 2>&1 || unshielded_rc=$?; } 2>/dev/null
 expect "without the shield the same command dies" 129 "$unshielded_rc"
 
+# A closing console can send the signal twice. The second one used to run the
+# handler inside its own $(...), which bash answers with a parse error.
+twice_rc=0
+LOG="$LOG" bash -c '
+  eval "$(awk "/^on_hangup[(][)] [{]/,/^}/" "$1/core/error_handler.func")"
+  get_active_logfile() { kill -HUP $$; echo "$LOG"; }
+  trap on_hangup HUP
+  kill -HUP $$
+  exit 0' _ "$CORE_DIR" >/dev/null 2>&1 || twice_rc=$?
+expect "a second SIGHUP inside the handler is harmless" 0 "$twice_rc"
+
 # A dialog that died with the console leads to exit_script, whose echo fails too.
 _cs_clear() { :; }
 for f in core/core.func pve/vm-core.func incus/vm-core.func; do
