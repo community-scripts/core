@@ -512,7 +512,11 @@ _eh_hint_from_log() {
   [[ -n "$log" && -s "$log" ]] || return 0
   tail_txt=$(tail -n 60 "$log" 2>/dev/null || true)
 
-  if grep -qE "Depends:|depends on.*but.*not installed|broken packages|unmet dep|dependency problems" <<<"$tail_txt"; then
+  if grep -qE "No space left on device|disk quota exceeded|ENOSPC" <<<"$tail_txt"; then
+    _eh_warn "Disk space exhausted during installation."
+    _eh_warn "Hint: Increase the container's disk size (pct resize <ctid> rootfs +2G) or clean up space first."
+
+  elif grep -qE "Depends:|depends on.*but.*not installed|broken packages|unmet dep|dependency problems" <<<"$tail_txt"; then
     local pg_conflict
     pg_conflict=$(grep -oE 'postgresql-[0-9]+ but.*installed' <<<"$tail_txt" | head -1 || true)
     if [[ -n "$pg_conflict" ]]; then
@@ -540,10 +544,6 @@ _eh_hint_from_log() {
     _eh_warn "APT or dpkg lock conflict detected."
     _eh_warn "Hint: Another package manager is still running in the container. 'fuser -v /var/lib/dpkg/lock-frontend' shows which one."
     _eh_warn "Hint: Let it finish. If it hangs, end that process and run 'dpkg --configure -a'. Do not delete the lock file."
-
-  elif grep -qE "No space left on device|disk quota exceeded|ENOSPC" <<<"$tail_txt"; then
-    _eh_warn "Disk space exhausted during installation."
-    _eh_warn "Hint: Increase the container's disk size (pct resize <ctid> rootfs +2G) or clean up space first."
   fi
 }
 
