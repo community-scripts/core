@@ -262,6 +262,10 @@ install_script() {
 
   # Show APP Header + run preflight checks
   header_info
+  # A DHCP offer can take three seconds; ask while the menu is open.
+  if [[ -n "${CS_PROBE_DIR:-}" ]] && declare -f _cs_probe _pve_dhcp_probe >/dev/null 2>&1; then
+    _cs_probe "$CS_PROBE_DIR" "dhcp-${var_brg:-vmbr0}" _pve_dhcp_probe "${var_brg:-vmbr0}" 5
+  fi
   run_preflight
 
   # --- Support CLI argument as direct preset (default, advanced, …) ---

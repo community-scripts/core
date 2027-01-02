@@ -313,10 +313,10 @@ _cs_prefetch_engine() {
 # engine downloads and the header loads; _cs_probe_read hands over what they printed.
 # _cs_probe_run <dir> <name> <command...> - run it, keep its output and exit code
 _cs_probe_run() {
-  local dir="$1" name="$2"
+  local dir="$1" name="$2" rc=0
   shift 2
-  "$@" >"${dir}/${name}.out" 2>/dev/null
-  echo "$?" >"${dir}/${name}.tmp" && mv -f "${dir}/${name}.tmp" "${dir}/${name}.rc"
+  "$@" >"${dir}/${name}.out" 2>/dev/null || rc=$?
+  echo "$rc" >"${dir}/${name}.tmp" && mv -f "${dir}/${name}.tmp" "${dir}/${name}.rc"
 }
 
 # _cs_probe <dir> <name> <command...> - the same in the background. The empty
